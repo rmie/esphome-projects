@@ -265,14 +265,14 @@ text_sensor:
       name: "IP Address"
       icon: mdi:ip-network
       entity_category: diagnostic
-      ssid:
-        name: "Connected SSID"
-        icon: mdi:wifi-strength-2
-        entity_category: diagnostic
-      mac_address:
-        name: "Mac Address"
-        icon: mdi:network-pos
-        entity_category: diagnostic
+    ssid:
+      name: "Connected SSID"
+      icon: mdi:wifi-strength-2
+      entity_category: diagnostic
+    mac_address:
+      name: "Mac Address"
+      icon: mdi:network-pos
+      entity_category: diagnostic
 
   - platform: template
     name: "Last Restart"
