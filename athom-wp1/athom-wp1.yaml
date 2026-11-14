@@ -53,7 +53,7 @@ globals:
   - id: restore_mode
     type: int
     restore_value: yes
-    initial_value: "2"   # 1 = Always Off, 2 = Always On, 3 = Restore
+    initial_value: "2"   # 1 = Always Off, 2 = Always On, 3 = Restore, 4 = Auto-Off
 
 # ── Switch ────────────────────────────────────────────────────────────────────
 

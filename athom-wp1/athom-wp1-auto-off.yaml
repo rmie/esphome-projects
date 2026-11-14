@@ -18,13 +18,30 @@ globals:
     type: bool
     initial_value: 'false'
 
+esphome:
+  on_boot:
+    - priority: 590
+      then:
+        - lambda: |-
+            if (id(restore_mode) == 4) {
+              id(relay).turn_on();
+            }
+
+select:
+  - platform: template
+    id: !extend power_mode
+    options:
+      - Always Off
+      - Always On
+      - Restore Power Off State
+      - Auto-Off
+
 number:
   - platform: template
     name: "Auto-Off Power Threshold"
     id: auto_off_power_threshold
     icon: mdi:lightning-bolt
     unit_of_measurement: "W"
-    entity_category: config
     optimistic: true
     min_value: 2.0
     max_value: 10.0
@@ -38,7 +55,6 @@ number:
     id: auto_off_delay
     icon: mdi:timer-outline
     unit_of_measurement: "min"
-    entity_category: config
     optimistic: true
     min_value: 2.0
     max_value: 10.0
@@ -54,7 +70,6 @@ switch:
     icon: mdi:power-cycle
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
-    entity_category: config
     on_turn_off:
       then:
         - lambda: |-
@@ -70,7 +85,6 @@ sensor:
     unit_of_measurement: "s"
     accuracy_decimals: 0
     device_class: duration
-    entity_category: diagnostic
     update_interval: never
 
 text_sensor:
@@ -78,7 +92,6 @@ text_sensor:
     name: "Auto-Off Status"
     id: auto_off_status
     icon: mdi:information-outline
-    entity_category: diagnostic
     update_interval: never
 
 interval:
