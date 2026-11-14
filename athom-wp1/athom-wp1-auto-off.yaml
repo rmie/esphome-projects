@@ -18,24 +18,6 @@ globals:
     type: bool
     initial_value: 'false'
 
-esphome:
-  on_boot:
-    - priority: 590
-      then:
-        - lambda: |-
-            if (id(restore_mode) == 4) {
-              id(relay).turn_on();
-            }
-
-select:
-  - platform: template
-    id: !extend power_mode
-    options:
-      - Always Off
-      - Always On
-      - Restore Power Off State
-      - Auto-Off
-
 number:
   - platform: template
     name: "Auto-Off Power Threshold"
