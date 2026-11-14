@@ -14,6 +14,7 @@ captive_portal:
 esp32_ble_server:
 
 improv_ble:
+  authorizer: none
 
 esphome:
   on_boot:
