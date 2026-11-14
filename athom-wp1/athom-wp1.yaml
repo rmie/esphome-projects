@@ -5,18 +5,25 @@ packages:
 preferences:
   flash_write_interval: 5min
 
-# ESP32-C3: BLE scanning is CPU-intensive, only run when HA is connected
-api:
-  on_client_connected:
-    - esp32_ble_tracker.start_scan:
-        continuous: true
-  on_client_disconnected:
-    if:
-      condition:
-        not:
-          api.connected:
+esphome:
+  on_boot:
+    - priority: 600
       then:
-        - esp32_ble_tracker.stop_scan:
+        - select.set_index:
+            id: power_mode
+            index: !lambda |-
+              return id(restore_mode) - 1;
+        - lambda: |-
+            switch(id(restore_mode)) {
+              case 1:
+                id(relay).turn_off();
+                break;
+              case 2:
+                id(relay).turn_on();
+                break;
+              default:
+                break;
+            }
 
 uart:
   id: uart_cse7766
@@ -85,7 +92,7 @@ binary_sensor:
               condition:
                 switch.is_off: child_lock
               then:
-                - button.press: btn_restart
+                - button.press: factory_reset_button
 
 # ── Status LED ────────────────────────────────────────────────────────────────
 
@@ -139,6 +146,7 @@ sensor:
       id: cse7766_apparent_power
       icon: mdi:power
       entity_category: diagnostic
+      accuracy_decimals: 2
       filters:
         - throttle_average: 10s
 
@@ -147,6 +155,7 @@ sensor:
       id: cse7766_reactive_power
       icon: mdi:flash
       entity_category: diagnostic
+      accuracy_decimals: 2
       filters:
         - throttle_average: 10s
 
@@ -201,17 +210,13 @@ sensor:
 # ── Buttons ───────────────────────────────────────────────────────────────────
 
 button:
-  - platform: restart
-    name: "Restart"
-    id: btn_restart
-    entity_category: config
-
   - platform: safe_mode
     name: "Safe Mode"
     entity_category: config
 
   - platform: factory_reset
     name: "Factory Reset"
+    id: factory_reset_button
     entity_category: config
 
   - platform: template
@@ -265,15 +270,15 @@ text_sensor:
     icon: mdi:clock
     entity_category: diagnostic
 
-time:
-  - platform: homeassistant
-    id: ha_time
-    on_time_sync:
-      then:
-        - if:
-            condition:
-              lambda: 'return id(device_last_restart).state == "";'
-            then:
-              - text_sensor.template.publish:
-                  id: device_last_restart
-                  state: !lambda 'return id(ha_time).now().strftime("%a %d %b %Y - %I:%M:%S %p");'
+interval:
+  - interval: 5s
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(ha_time).now().is_valid();'
+              - lambda: 'return id(device_last_restart).state.empty();'
+          then:
+            - text_sensor.template.publish:
+                id: device_last_restart
+                state: !lambda 'return id(ha_time).now().strftime("%a %d %b %Y - %I:%M:%S %p");'
