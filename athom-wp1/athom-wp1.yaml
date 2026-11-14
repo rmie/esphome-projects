@@ -1,0 +1,280 @@
+packages:
+  platform: !include ../common/esp32-c3.yaml
+  bt_proxy: !include ../common/bt_proxy.yaml
+
+preferences:
+  flash_write_interval: 5min
+
+# ESP32-C3: BLE scanning is CPU-intensive, only run when HA is connected
+api:
+  on_client_connected:
+    - esp32_ble_tracker.start_scan:
+        continuous: true
+  on_client_disconnected:
+    if:
+      condition:
+        not:
+          api.connected:
+      then:
+        - esp32_ble_tracker.stop_scan:
+
+uart:
+  id: uart_cse7766
+  rx_pin: GPIO20
+  baud_rate: 4800
+  data_bits: 8
+  stop_bits: 1
+  parity: EVEN
+
+globals:
+  - id: total_energy
+    type: float
+    restore_value: yes
+    initial_value: "0.0"
+
+  - id: restore_mode
+    type: int
+    restore_value: yes
+    initial_value: "2"   # 1 = Always Off, 2 = Always On, 3 = Restore
+
+# ── Switch ────────────────────────────────────────────────────────────────────
+
+switch:
+  - platform: gpio
+    name: "Switch"
+    pin: GPIO5
+    id: relay
+    restore_mode: RESTORE_DEFAULT_ON
+    icon: mdi:power-socket-eu
+
+  - platform: template
+    name: "Child Lock"
+    id: child_lock
+    icon: mdi:lock
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+
+# ── Physical button ───────────────────────────────────────────────────────────
+
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO3
+      mode: INPUT_PULLUP
+      inverted: true
+    name: "Power Button"
+    id: power_button
+    disabled_by_default: true
+    filters:
+      - delayed_on_off: 20ms
+    on_multi_click:
+      - timing:
+          - ON for at most 1s
+          - OFF for at least 0.2s
+        then:
+          - if:
+              condition:
+                switch.is_off: child_lock
+              then:
+                - switch.toggle: relay
+      - timing:
+          - ON for at least 4s
+        then:
+          - if:
+              condition:
+                switch.is_off: child_lock
+              then:
+                - button.press: btn_restart
+
+# ── Status LED ────────────────────────────────────────────────────────────────
+
+light:
+  - platform: status_led
+    name: "Status LED"
+    id: blue_led
+    icon: mdi:lightbulb-outline
+    disabled_by_default: true
+    pin:
+      inverted: true
+      number: GPIO6
+
+# ── Power monitoring (CSE7766) ────────────────────────────────────────────────
+
+sensor:
+  - platform: cse7766
+    id: cse7766_sensor
+    update_interval: 1s
+
+    current:
+      name: "Current"
+      id: cse7766_current
+      icon: mdi:current-ac
+      entity_category: diagnostic
+      accuracy_decimals: 3
+      filters:
+        - throttle_average: 10s
+      on_value_range:
+        - above: 16
+          then:
+            - switch.turn_off: relay
+
+    voltage:
+      name: "Voltage"
+      id: cse7766_voltage
+      icon: mdi:sine-wave
+      entity_category: diagnostic
+      accuracy_decimals: 2
+      filters:
+        - throttle_average: 10s
+
+    power:
+      name: "Power"
+      id: power_sensor
+      icon: mdi:power
+      filters:
+        - throttle_average: 10s
+
+    apparent_power:
+      name: "Apparent Power"
+      id: cse7766_apparent_power
+      icon: mdi:power
+      entity_category: diagnostic
+      filters:
+        - throttle_average: 10s
+
+    reactive_power:
+      name: "Reactive Power"
+      id: cse7766_reactive_power
+      icon: mdi:flash
+      entity_category: diagnostic
+      filters:
+        - throttle_average: 10s
+
+    power_factor:
+      name: "Power Factor"
+      id: cse7766_power_factor
+      icon: mdi:percent-outline
+      entity_category: diagnostic
+      accuracy_decimals: 3
+      filters:
+        - throttle_average: 10s
+
+    energy:
+      name: "Energy"
+      id: energy_raw
+      icon: mdi:lightning-bolt
+      unit_of_measurement: kWh
+      internal: true
+      filters:
+        - throttle: 10s
+        - multiply: 0.001
+      on_value:
+        then:
+          - lambda: |-
+              static float prev = 0.0;
+              id(total_energy) += id(energy_raw).state - prev;
+              prev = id(energy_raw).state;
+              id(total_energy_sensor).update();
+
+  - platform: template
+    name: "Total Energy"
+    id: total_energy_sensor
+    unit_of_measurement: kWh
+    device_class: energy
+    state_class: total_increasing
+    icon: mdi:lightning-bolt
+    accuracy_decimals: 3
+    lambda: return id(total_energy);
+    update_interval: 10s
+
+  - platform: total_daily_energy
+    name: "Total Daily Energy"
+    id: total_daily_energy
+    restore: true
+    power_id: power_sensor
+    unit_of_measurement: kWh
+    icon: mdi:hours-24
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+# ── Buttons ───────────────────────────────────────────────────────────────────
+
+button:
+  - platform: restart
+    name: "Restart"
+    id: btn_restart
+    entity_category: config
+
+  - platform: safe_mode
+    name: "Safe Mode"
+    entity_category: config
+
+  - platform: factory_reset
+    name: "Factory Reset"
+    entity_category: config
+
+  - platform: template
+    name: "Reset Total Energy"
+    id: btn_reset_energy
+    icon: mdi:restart-alert
+    entity_category: config
+    on_press:
+      then:
+        - lambda: |-
+            id(total_energy) = 0.0;
+            id(total_energy_sensor).update();
+
+# ── Power-on state ────────────────────────────────────────────────────────────
+
+select:
+  - platform: template
+    name: "Power On State"
+    id: power_mode
+    optimistic: true
+    icon: mdi:electric-switch
+    options:
+      - Always Off
+      - Always On
+      - Restore Power Off State
+    entity_category: config
+    on_value:
+      then:
+        - lambda: id(restore_mode) = i + 1;
+
+# ── Diagnostic text sensors ───────────────────────────────────────────────────
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+      icon: mdi:ip-network
+      entity_category: diagnostic
+    ssid:
+      name: "Connected SSID"
+      icon: mdi:wifi-strength-2
+      entity_category: diagnostic
+    mac_address:
+      name: "Mac Address"
+      icon: mdi:network-pos
+      entity_category: diagnostic
+
+  - platform: template
+    name: "Last Restart"
+    id: device_last_restart
+    icon: mdi:clock
+    entity_category: diagnostic
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    on_time_sync:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(device_last_restart).state == "";'
+            then:
+              - text_sensor.template.publish:
+                  id: device_last_restart
+                  state: !lambda 'return id(ha_time).now().strftime("%a %d %b %Y - %I:%M:%S %p");'
