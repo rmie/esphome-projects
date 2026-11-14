@@ -104,7 +104,6 @@ light:
 sensor:
   - platform: cse7766
     id: cse7766_sensor
-    update_interval: 1s
 
     current:
       name: "Current"
