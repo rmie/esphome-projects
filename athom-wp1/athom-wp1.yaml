@@ -30,7 +30,6 @@ esphome:
                 id(relay).turn_off();
                 break;
               case 2:
-              case 4:
                 id(relay).turn_on();
                 break;
               default:
@@ -54,7 +53,7 @@ globals:
   - id: restore_mode
     type: int
     restore_value: yes
-    initial_value: "2"   # 1 = Always Off, 2 = Always On, 3 = Restore, 4 = Auto-Off
+    initial_value: "2"   # 1 = Always Off, 2 = Always On, 3 = Restore
 
 # ── Switch ────────────────────────────────────────────────────────────────────
 
@@ -254,7 +253,6 @@ select:
       - Always Off
       - Always On
       - Restore Power Off State
-      - Auto-Off
     entity_category: config
     on_value:
       then:
