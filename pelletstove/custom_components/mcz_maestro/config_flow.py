@@ -1,7 +1,6 @@
 """Config flow for MCZ Maestro."""
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -23,14 +22,29 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_HOST, default=DEFAULT_HOST): str,
-        vol.Required(CONF_PORT, default=DEFAULT_PORT): int,
-        vol.Optional(CONF_INTERFACE, default=""): str,
-        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): int,
-    }
-)
+
+def _get_user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
+    defaults = defaults or {}
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_HOST,
+                default=defaults.get(CONF_HOST, DEFAULT_HOST),
+            ): str,
+            vol.Required(
+                CONF_PORT,
+                default=defaults.get(CONF_PORT, DEFAULT_PORT),
+            ): int,
+            vol.Optional(
+                CONF_INTERFACE,
+                description={"suggested_value": defaults.get(CONF_INTERFACE, "")},
+            ): str,
+            vol.Optional(
+                CONF_SCAN_INTERVAL,
+                default=defaults.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+            ): int,
+        }
+    )
 
 
 class MaestroConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -40,58 +54,68 @@ class MaestroConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> config_entries.FlowResult:
+    ) -> config_entries.ConfigFlowResult:
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            # Normalize empty interface to None
-            if not user_input.get(CONF_INTERFACE):
+            # Normalize interface
+            interface = user_input.get(CONF_INTERFACE)
+            if not interface or not str(interface).strip():
                 user_input[CONF_INTERFACE] = None
+            else:
+                user_input[CONF_INTERFACE] = str(interface).strip()
 
-            # Basic connectivity check
+            # Ensure unique entry per host
+            await self.async_set_unique_id(f"{user_input[CONF_HOST]}:{user_input[CONF_PORT]}")
+            self._abort_if_unique_id_configured()
+
+            # Try basic connection test (non-fatal if offline right now)
             try:
                 import websockets
                 uri = f"ws://{user_input[CONF_HOST]}:{user_input[CONF_PORT]}"
                 async with websockets.connect(
                     uri,
-                    open_timeout=5,
+                    open_timeout=3,
                     origin="",
-                ) as ws:
-                    await ws.send("C|RecuperoInfo")
-                    # We just need to confirm we can connect; don't wait for data
+                ):
+                    pass
             except Exception as exc:
-                _LOGGER.debug("Connection test failed: %s", exc)
-                errors["base"] = "cannot_connect"
-            else:
-                return self.async_create_entry(
-                    title=f"MCZ Stove ({user_input[CONF_HOST]})",
-                    data=user_input,
-                )
+                _LOGGER.warning("Initial connection test failed (%s), creating entry anyway", exc)
+
+            return self.async_create_entry(
+                title=f"MCZ Stove ({user_input[CONF_HOST]})",
+                data=user_input,
+            )
 
         return self.async_show_form(
             step_id="user",
-            data_schema=STEP_USER_SCHEMA,
+            data_schema=_get_user_schema(),
             errors=errors,
         )
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> config_entries.OptionsFlow:
         return MaestroOptionsFlow(config_entry)
 
 
 class MaestroOptionsFlow(config_entries.OptionsFlow):
     """Options flow for adjusting scan interval and interface."""
 
-    def __init__(self, config_entry):
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._config_entry = config_entry
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> config_entries.FlowResult:
+    ) -> config_entries.ConfigFlowResult:
         if user_input is not None:
-            if not user_input.get(CONF_INTERFACE):
+            interface = user_input.get(CONF_INTERFACE)
+            if not interface or not str(interface).strip():
                 user_input[CONF_INTERFACE] = None
+            else:
+                user_input[CONF_INTERFACE] = str(interface).strip()
             return self.async_create_entry(title="", data=user_input)
 
         current = self._config_entry.data
@@ -99,7 +123,7 @@ class MaestroOptionsFlow(config_entries.OptionsFlow):
             {
                 vol.Optional(
                     CONF_INTERFACE,
-                    default=current.get(CONF_INTERFACE) or "",
+                    description={"suggested_value": current.get(CONF_INTERFACE) or ""},
                 ): str,
                 vol.Optional(
                     CONF_SCAN_INTERVAL,
