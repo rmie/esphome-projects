@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MCZ Maestro Pellet Stove",
+        "description": "Connect to your MCZ pellet stove via WebSocket. The stove is typically reachable at 192.168.120.1:81 on its dedicated WiFi network.",
+        "data": {
+          "host": "Stove IP Address",
+          "port": "WebSocket Port",
+          "interface": "Network Interface (e.g. wlan1, leave empty for auto)",
+          "scan_interval": "Poll Interval (seconds)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the stove. Check that Home Assistant can reach the stove's network and the IP/port are correct."
+    },
+    "abort": {
+      "already_configured": "This stove is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MCZ Maestro Options",
+        "data": {
+          "interface": "Network Interface (e.g. wlan1, leave empty for auto)",
+          "scan_interval": "Poll Interval (seconds)"
+        }
+      }
+    }
+  }
+}

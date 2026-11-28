@@ -1,0 +1,69 @@
+"""Binary sensor platform for MCZ Maestro."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .const import DOMAIN
+from .coordinator import MaestroCoordinator
+from .entity import MaestroEntity
+
+
+@dataclass(frozen=True, kw_only=True)
+class MaestroBinarySensorDescription(BinarySensorEntityDescription):
+    key: str
+
+
+BINARY_SENSOR_DESCRIPTIONS: tuple[MaestroBinarySensorDescription, ...] = (
+    MaestroBinarySensorDescription(
+        key="Power",
+        name="Stove On",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        icon="mdi:fire",
+    ),
+    MaestroBinarySensorDescription(
+        key="Diagnostics",
+        name="Diagnostics Mode",
+        icon="mdi:tools",
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator: MaestroCoordinator = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities(
+        MaestroBinarySensor(coordinator, desc) for desc in BINARY_SENSOR_DESCRIPTIONS
+    )
+
+
+class MaestroBinarySensor(MaestroEntity, BinarySensorEntity):
+    entity_description: MaestroBinarySensorDescription
+
+    def __init__(
+        self,
+        coordinator: MaestroCoordinator,
+        description: MaestroBinarySensorDescription,
+    ) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        self._attr_name = description.name
+
+    @property
+    def is_on(self) -> bool | None:
+        val = self._state_value()
+        if val is None:
+            return None
+        return bool(val)
