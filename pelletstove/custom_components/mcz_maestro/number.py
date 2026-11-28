@@ -61,16 +61,6 @@ NUMBER_DESCRIPTIONS: tuple[MaestroNumberDescription, ...] = (
         icon="mdi:fire",
     ),
     MaestroNumberDescription(
-        key="Fan_State",
-        name="Fan Speed",
-        native_min_value=0,
-        native_max_value=6,
-        native_step=1,
-        mode=NumberMode.SLIDER,
-        command_name="Fan_State",
-        icon="mdi:fan",
-    ),
-    MaestroNumberDescription(
         key="Pellet_Bag_Capacity",
         name="Pellet Bag Capacity",
         native_min_value=50000,

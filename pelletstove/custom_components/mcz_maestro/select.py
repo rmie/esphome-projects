@@ -1,4 +1,4 @@
-"""Select platform for MCZ Maestro — Profile, 3-Way Valve, etc."""
+"""Select platform for MCZ Maestro — Profile, Control Mode, Fan Mode."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -34,7 +34,40 @@ def _make_select(key, name, command_name, options_map, **kwargs) -> MaestroSelec
     )
 
 
+FAN_OPTIONS = {
+    "Off": 0,
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "Auto": 6,
+}
+
 SELECT_DESCRIPTIONS: tuple[MaestroSelectDescription, ...] = (
+    _make_select(
+        key="Fan_State",
+        name="Fan Mode",
+        command_name="Fan_State",
+        options_map=FAN_OPTIONS,
+        icon="mdi:fan",
+    ),
+    _make_select(
+        key="DuctedFan1",
+        name="Ducted Fan 1",
+        command_name="DuctedFan1",
+        options_map=FAN_OPTIONS,
+        icon="mdi:fan-chevron-right",
+        entity_registry_enabled_default=False,
+    ),
+    _make_select(
+        key="DuctedFan2",
+        name="Ducted Fan 2",
+        command_name="DuctedFan2",
+        options_map=FAN_OPTIONS,
+        icon="mdi:fan-chevron-double-right",
+        entity_registry_enabled_default=False,
+    ),
     _make_select(
         key="Profile",
         name="Profile",
