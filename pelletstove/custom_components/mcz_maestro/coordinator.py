@@ -28,8 +28,7 @@ class MaestroCoordinator(DataUpdateCoordinator):
     """Central coordinator for one stove connection.
 
     Uses DataUpdateCoordinator so all entities get automatic update signals,
-    but the data arrives via push (WebSocket callback) rather than periodic pull.
-    We call async_set_updated_data() whenever a new frame arrives.
+    driven by WebSocket push callbacks wrapped via loop.call_soon_threadsafe.
     """
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -37,7 +36,6 @@ class MaestroCoordinator(DataUpdateCoordinator):
             hass,
             _LOGGER,
             name=DOMAIN,
-            # No update_interval — we drive updates from the WebSocket callback.
         )
         self._entry = entry
         self._client: MaestroClient | None = None
@@ -55,13 +53,13 @@ class MaestroCoordinator(DataUpdateCoordinator):
             port=opts.get(CONF_PORT, DEFAULT_PORT),
             scan_interval=opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
             interface=opts.get(CONF_INTERFACE),
-            on_state=self._on_state,
-            on_connected=self._on_connected,
-            on_disconnected=self._on_disconnected,
+            on_state=self._threadsafe_on_state,
+            on_connected=self._threadsafe_on_connected,
+            on_disconnected=self._threadsafe_on_disconnected,
         )
         self._client.start()
-        # Give the connection a moment to establish before HA marks entities unavailable
-        await asyncio.sleep(2)
+        # Give the connection a moment to establish
+        await asyncio.sleep(1)
 
     async def async_disconnect(self) -> None:
         if self._client:
@@ -80,23 +78,35 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self._client.enqueue_command(name, value)
 
     # ------------------------------------------------------------------
-    # Callbacks from MaestroClient
+    # Threadsafe dispatches into HA loop
+    # ------------------------------------------------------------------
+
+    def _threadsafe_on_state(self, state: dict) -> None:
+        self.hass.loop.call_soon_threadsafe(self._handle_state, state)
+
+    def _threadsafe_on_connected(self) -> None:
+        self.hass.loop.call_soon_threadsafe(self._handle_connected)
+
+    def _threadsafe_on_disconnected(self) -> None:
+        self.hass.loop.call_soon_threadsafe(self._handle_disconnected)
+
+    # ------------------------------------------------------------------
+    # Callbacks executed in HA asyncio loop
     # ------------------------------------------------------------------
 
     @callback
-    def _on_state(self, state: dict) -> None:
-        """Called from the asyncio loop when a new info frame arrives."""
+    def _handle_state(self, state: dict) -> None:
         self.available = True
         self.async_set_updated_data(state)
 
     @callback
-    def _on_connected(self) -> None:
+    def _handle_connected(self) -> None:
         _LOGGER.info("Stove WebSocket connected")
         self.available = True
         self.async_update_listeners()
 
     @callback
-    def _on_disconnected(self) -> None:
+    def _handle_disconnected(self) -> None:
         _LOGGER.warning("Stove WebSocket disconnected")
         self.available = False
         self.async_update_listeners()

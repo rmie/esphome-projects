@@ -1,18 +1,17 @@
-"""MCZ Maestro WebSocket client — protocol layer.
+"""MCZ Maestro WebSocket client — protocol layer using websocket-client.
 
-Maintains a persistent WebSocket connection to the stove.
-Polls for state every SCAN_INTERVAL seconds.
-Dispatches parsed state updates to registered callbacks.
-Enqueues commands and sends them on the next send opportunity.
+Runs a WebSocketApp in a background thread matching maestrogateway's proven behavior.
+Dispatches parsed state updates into Home Assistant via threadsafe callbacks.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-import socket
-from collections import deque
+import queue
+import threading
+import time
+from typing import Callable
 
-import websockets
+import websocket
 
 from .const import (
     CMD_GET_INFO,
@@ -27,9 +26,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-RECONNECT_DELAY = 5  # seconds between reconnection attempts
-PING_INTERVAL = 5    # seconds between WebSocket ping frames
-PING_TIMEOUT = 3     # seconds to wait for pong before declaring dead
+RECONNECT_DELAY = 5  # seconds between reconnects
+PING_INTERVAL = 5    # seconds
+PING_TIMEOUT = 2     # seconds
 
 
 def _seconds_to_hms(seconds: int) -> str:
@@ -83,18 +82,15 @@ def _build_command(name: str, value) -> str | None:
         _LOGGER.warning("Unknown command: %s", name)
         return None
 
-    # Resolve ON/OFF strings
     if isinstance(value, str):
         value = 1 if value.upper() == "ON" else 0
 
     fval = float(value)
 
     if name == "Power":
-        # on=1, off=40 (quirk of the protocol)
         wire_val = 1 if fval != 0 else 40
     elif name in ("Temperature_Setpoint", "Boiler_Setpoint",
                   "Chronostat_T1", "Chronostat_T2", "Chronostat_T3"):
-        # Temperature is encoded as int * 2
         wire_val = int(fval * 2)
     else:
         wire_val = int(fval)
@@ -103,7 +99,7 @@ def _build_command(name: str, value) -> str | None:
 
 
 class MaestroClient:
-    """Persistent WebSocket connection to an MCZ Maestro pellet stove."""
+    """Threaded WebSocket connection to an MCZ Maestro pellet stove using websocket-client."""
 
     def __init__(
         self,
@@ -111,9 +107,9 @@ class MaestroClient:
         port: int,
         scan_interval: int,
         interface: str | None,
-        on_state: callable,
-        on_connected: callable,
-        on_disconnected: callable,
+        on_state: Callable[[dict], None],
+        on_connected: Callable[[], None],
+        on_disconnected: Callable[[], None],
     ) -> None:
         self._host = host
         self._port = port
@@ -123,145 +119,143 @@ class MaestroClient:
         self._on_connected = on_connected
         self._on_disconnected = on_disconnected
 
-        self._command_queue: deque[str] = deque()
-        self._ws = None
+        self._command_queue: queue.Queue[str] = queue.Queue()
+        self._ws: websocket.WebSocketApp | None = None
         self._connected = False
-        self._stop_event = asyncio.Event()
-        self._task: asyncio.Task | None = None
+        self._running = False
+        self._thread: threading.Thread | None = None
+        self._poll_timer: threading.Timer | None = None
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
     def start(self) -> None:
-        """Start the background connection loop."""
-        self._stop_event.clear()
-        self._task = asyncio.ensure_future(self._run())
+        """Start the background connection thread."""
+        self._running = True
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name="MaestroClientWorker",
+            daemon=True,
+        )
+        self._thread.start()
 
     async def stop(self) -> None:
-        """Stop the client gracefully."""
-        self._stop_event.set()
+        """Stop client and tear down WebSocket."""
+        self._running = False
+        if self._poll_timer:
+            self._poll_timer.cancel()
         if self._ws is not None:
-            await self._ws.close()
-        if self._task is not None:
             try:
-                await asyncio.wait_for(self._task, timeout=5)
-            except asyncio.TimeoutError:
-                self._task.cancel()
+                self._ws.close()
+            except Exception:
+                pass
 
     def enqueue_command(self, name: str, value) -> None:
-        """Thread-safe: queue a command to be sent on next loop tick."""
+        """Queue a command to be sent on next tick."""
         wire = _build_command(name, value)
         if wire:
             _LOGGER.debug("Enqueuing command: %s", wire)
-            self._command_queue.append(wire)
+            self._command_queue.put(wire)
 
     @property
     def connected(self) -> bool:
         return self._connected
 
     # ------------------------------------------------------------------
-    # Internal
+    # Worker thread
     # ------------------------------------------------------------------
 
-    async def _run(self) -> None:
-        """Main reconnect loop."""
-        while not self._stop_event.is_set():
-            try:
-                await self._connect_and_run()
-            except asyncio.CancelledError:
-                break
-            except Exception as exc:
-                _LOGGER.warning(
-                    "Stove connection error (%s: %s) — retrying in %ds",
-                    type(exc).__name__, exc, RECONNECT_DELAY
-                )
-                self._set_disconnected()
-            if not self._stop_event.is_set():
-                await asyncio.sleep(RECONNECT_DELAY)
+    def _run_loop(self) -> None:
+        """Main loop runs until self._running is False."""
+        uri = f"ws://{self._host}:{self._port}"
 
-    async def _connect_and_run(self) -> None:
-        uri = f"ws://{self._host}:{self._port}/"
-        _LOGGER.info("Connecting to stove at %s (interface=%s)", uri, self._interface)
-
-        extra_kwargs: dict = {}
-        if self._interface:
-            try:
-                raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                raw_sock.setsockopt(
-                    socket.SOL_SOCKET,
-                    socket.SO_BINDTODEVICE,
-                    self._interface.encode(),
-                )
-                raw_sock.setblocking(False)
-                extra_kwargs["sock"] = raw_sock
-            except Exception as err:
-                _LOGGER.debug(
-                    "Could not bind to interface %s (%s); relying on kernel routing table",
-                    self._interface, err
-                )
-
-        # Do NOT pass origin="" which sends an empty Origin header.
-        # Pass origin=None so websockets omits the Origin header completely,
-        # matching what maestrogateway does with suppress_origin=True.
-        async with websockets.connect(
-            uri,
-            ping_interval=PING_INTERVAL,
-            ping_timeout=PING_TIMEOUT,
-            origin=None,
-            **extra_kwargs,
-        ) as ws:
-            self._ws = ws
-            self._connected = True
-            _LOGGER.info("Connected to stove WebSocket")
-            self._on_connected()
-
-            # Kick off poll + send loops concurrently
-            await asyncio.gather(
-                self._poll_loop(ws),
-                self._receive_loop(ws),
-                self._send_loop(ws),
+        while self._running:
+            _LOGGER.info("Connecting to stove at %s", uri)
+            self._ws = websocket.WebSocketApp(
+                uri,
+                on_open=self._on_ws_open,
+                on_message=self._on_ws_message,
+                on_error=self._on_ws_error,
+                on_close=self._on_ws_close,
             )
 
-    async def _poll_loop(self, ws) -> None:
-        """Send RecuperoInfo every scan_interval seconds."""
-        while not self._stop_event.is_set():
-            _LOGGER.debug("Polling stove info: %s", CMD_GET_INFO)
-            await ws.send(CMD_GET_INFO)
-            await asyncio.sleep(self._scan_interval)
+            # Exactly matching maestrogateway's arguments
+            self._ws.run_forever(
+                ping_interval=PING_INTERVAL,
+                ping_timeout=PING_TIMEOUT,
+                suppress_origin=True,
+            )
 
-    async def _receive_loop(self, ws) -> None:
-        """Read and dispatch incoming WebSocket messages."""
-        async for message in ws:
-            if self._stop_event.is_set():
-                break
-            await self._handle_message(message)
+            self._connected = False
+            self._on_disconnected()
 
-    async def _send_loop(self, ws) -> None:
-        """Drain the command queue every 250 ms."""
-        while not self._stop_event.is_set():
-            while self._command_queue:
-                cmd = self._command_queue.popleft()
-                _LOGGER.info("Sending command: %s", cmd)
-                await ws.send(cmd)
-            await asyncio.sleep(0.25)
+            if self._running:
+                _LOGGER.info("Stove connection dropped — reconnecting in %ds", RECONNECT_DELAY)
+                time.sleep(RECONNECT_DELAY)
 
-    async def _handle_message(self, message: str) -> None:
+    def _schedule_poll(self) -> None:
+        """Schedule next periodic poll."""
+        if not self._running:
+            return
+        self._poll_timer = threading.Timer(self._scan_interval, self._schedule_poll)
+        self._poll_timer.daemon = True
+        self._poll_timer.start()
+
+        if self._connected and self._ws is not None:
+            self.enqueue_command("GetInfo", 0)
+
+    # ------------------------------------------------------------------
+    # WebSocketApp Callbacks
+    # ------------------------------------------------------------------
+
+    def _on_ws_open(self, ws: websocket.WebSocketApp) -> None:
+        _LOGGER.info("Connected to stove WebSocket")
+        self._connected = True
+        self._on_connected()
+
+        # Send initial info poll immediately
+        ws.send(CMD_GET_INFO)
+
+        # Start periodic polling timer
+        self._schedule_poll()
+
+        # Sender thread: flushes command queue while connected
+        def _drain_queue():
+            while self._connected and self._running:
+                try:
+                    cmd = self._command_queue.get(timeout=0.25)
+                    _LOGGER.info("Sending command: %s", cmd)
+                    ws.send(cmd)
+                except queue.Empty:
+                    pass
+                except Exception as exc:
+                    _LOGGER.warning("Error sending command: %s", exc)
+                    break
+
+        sender_thread = threading.Thread(target=_drain_queue, daemon=True)
+        sender_thread.start()
+
+    def _on_ws_message(self, ws: websocket.WebSocketApp, message: str) -> None:
+        if not isinstance(message, str):
+            return
+
         parts = message.split("|")
         msg_type = parts[0] if parts else ""
 
         if msg_type == MSG_TYPE_INFO:
             state = _parse_info_frame(message)
-            _LOGGER.debug("State update: %s fields parsed", len(state))
+            _LOGGER.debug("State update: %d fields parsed", len(state))
             self._on_state(state)
-        elif msg_type == MSG_TYPE_PING:
-            pass  # keepalive
         elif msg_type == MSG_TYPE_STRING_DATA:
             _LOGGER.debug("String data: %s", message)
         else:
-            _LOGGER.debug("Unknown message type %r: %s", msg_type, message[:80])
+            _LOGGER.debug("Message received (%s): %s", msg_type, message[:80])
 
-    def _set_disconnected(self) -> None:
-        if self._connected:
-            self._connected = False
-            self._on_disconnected()
+    def _on_ws_error(self, ws: websocket.WebSocketApp, error: Exception) -> None:
+        _LOGGER.warning("WebSocket error: %s", error)
+
+    def _on_ws_close(self, ws: websocket.WebSocketApp, close_status_code, close_msg) -> None:
+        _LOGGER.info("WebSocket closed: %s - %s", close_status_code, close_msg)
+        self._connected = False
+        self._on_disconnected()
