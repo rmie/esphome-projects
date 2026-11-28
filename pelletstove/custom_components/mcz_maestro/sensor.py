@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -12,8 +13,9 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    UnitOfTemperature,
+    PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
+    UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -174,6 +176,34 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
         icon="mdi:identifier",
         entity_registry_enabled_default=False,
     ),
+    # Pellet Consumption & Hopper Tracking
+    MaestroSensorDescription(
+        key="Pellet_Total_Rotations",
+        name="Total Feeder Rotations",
+        native_unit_of_measurement="rotations",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:counter",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Rotations_Since_Refill",
+        name="Rotations Since Refill",
+        native_unit_of_measurement="rotations",
+        state_class=SensorStateClass.TOTAL,
+        icon="mdi:rotate-right",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Hopper_Level",
+        name="Pellet Hopper Level",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:silo",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Last_Refill",
+        name="Last Pellet Refill",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:calendar-check",
+    ),
 )
 
 
@@ -208,4 +238,9 @@ class MaestroSensor(MaestroEntity, SensorEntity):
         # Translate Stove_State integer to human-readable string
         if self._key == "Stove_State":
             return STOVE_STATES.get(raw, f"Unknown ({raw})")
+        if self._key == "Pellet_Last_Refill":
+            try:
+                return datetime.fromisoformat(str(raw))
+            except Exception:
+                return None
         return raw

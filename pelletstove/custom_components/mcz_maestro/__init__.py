@@ -12,7 +12,7 @@ from .coordinator import MaestroCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["sensor", "switch", "number", "select", "binary_sensor"]
+PLATFORMS = ["sensor", "switch", "number", "select", "binary_sensor", "button"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

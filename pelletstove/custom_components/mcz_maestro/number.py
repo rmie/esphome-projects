@@ -1,4 +1,4 @@
-"""Number platform for MCZ Maestro — temperature setpoints, power level."""
+"""Number platform for MCZ Maestro — temperature setpoints, power level, and pellet capacity."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -22,7 +22,7 @@ from .entity import MaestroEntity
 @dataclass(frozen=True, kw_only=True)
 class MaestroNumberDescription(NumberEntityDescription):
     key: str
-    command_name: str
+    command_name: str | None = None
 
 
 NUMBER_DESCRIPTIONS: tuple[MaestroNumberDescription, ...] = (
@@ -70,6 +70,17 @@ NUMBER_DESCRIPTIONS: tuple[MaestroNumberDescription, ...] = (
         command_name="Fan_State",
         icon="mdi:fan",
     ),
+    MaestroNumberDescription(
+        key="Pellet_Bag_Capacity",
+        name="Pellet Bag Capacity",
+        native_min_value=50000,
+        native_max_value=1000000,
+        native_step=5000,
+        mode=NumberMode.BOX,
+        native_unit_of_measurement="rotations",
+        icon="mdi:weight-kilogram",
+        entity_registry_enabled_default=False,
+    ),
 )
 
 
@@ -98,10 +109,16 @@ class MaestroNumber(MaestroEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
+        if self._key == "Pellet_Bag_Capacity":
+            return self.coordinator.bag_capacity
         val = self._state_value()
         if val is None:
             return None
         return float(val)
 
     async def async_set_native_value(self, value: float) -> None:
-        self.coordinator.send_command(self.entity_description.command_name, value)
+        if self._key == "Pellet_Bag_Capacity":
+            await self.coordinator.async_set_bag_capacity(value)
+            return
+        if self.entity_description.command_name:
+            self.coordinator.send_command(self.entity_description.command_name, value)
