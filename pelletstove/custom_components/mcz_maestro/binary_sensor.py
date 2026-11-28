@@ -24,6 +24,11 @@ class MaestroBinarySensorDescription(BinarySensorEntityDescription):
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[MaestroBinarySensorDescription, ...] = (
     MaestroBinarySensorDescription(
+        key="Connected",
+        name="Stove Connected",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+    ),
+    MaestroBinarySensorDescription(
         key="Power",
         name="Stove On",
         device_class=BinarySensorDeviceClass.RUNNING,
@@ -62,7 +67,16 @@ class MaestroBinarySensor(MaestroEntity, BinarySensorEntity):
         self._attr_name = description.name
 
     @property
+    def available(self) -> bool:
+        # The connectivity sensor itself stays available so you can always see if stove is online
+        if self._key == "Connected":
+            return True
+        return super().available
+
+    @property
     def is_on(self) -> bool | None:
+        if self._key == "Connected":
+            return self.coordinator.client_connected
         val = self._state_value()
         if val is None:
             return None

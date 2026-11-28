@@ -57,6 +57,11 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self.last_refill: str | None = None
         self._last_rpm_time: float | None = None
 
+    @property
+    def client_connected(self) -> bool:
+        """Return True if WebSocket is actively connected."""
+        return self._client.connected if self._client else False
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
