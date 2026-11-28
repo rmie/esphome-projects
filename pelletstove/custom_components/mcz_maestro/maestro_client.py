@@ -69,6 +69,14 @@ def _parse_info_frame(message: str) -> dict:
         result["Power"] = 1 if stove_state in STOVE_ON_STATES else 0
         result["Diagnostics"] = 1 if stove_state in (30, 48) else 0
 
+    # Normalize Power_Level: in active/auto modes, firmware returns 11-15 for power 1-5
+    power_level = result.get("Power_Level")
+    if power_level is not None:
+        if 11 <= power_level <= 15:
+            result["Power_Level"] = power_level - 10
+        elif 1 <= power_level <= 5:
+            result["Power_Level"] = power_level
+
     return result
 
 
