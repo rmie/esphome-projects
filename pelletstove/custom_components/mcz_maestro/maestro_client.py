@@ -10,15 +10,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
-import struct
 from collections import deque
-from datetime import datetime
 
 import websockets
-from websockets.exceptions import ConnectionClosed
 
 from .const import (
-    CMD_DIAGNOSTICS,
     CMD_GET_INFO,
     CMD_ID,
     CMD_WRITE,
@@ -168,22 +164,6 @@ class MaestroClient:
     # Internal
     # ------------------------------------------------------------------
 
-    def _build_socket_kwargs(self) -> dict:
-        """Build extra kwargs to bind to a specific network interface."""
-        if not self._interface:
-            return {}
-        # Bind the underlying TCP socket to the given interface name.
-        # This works on Linux (HA OS / supervised).
-        return {"sock": self._create_bound_socket()}
-
-    def _create_bound_socket(self) -> socket.socket:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE,
-                        self._interface.encode())
-        sock.setblocking(False)
-        # Connect will be done by websockets; we just pre-bind the device.
-        return sock
-
     async def _run(self) -> None:
         """Main reconnect loop."""
         while not self._stop_event.is_set():
@@ -192,39 +172,48 @@ class MaestroClient:
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                _LOGGER.warning("Stove connection error: %s — retrying in %ds",
-                                exc, RECONNECT_DELAY)
+                _LOGGER.warning(
+                    "Stove connection error (%s: %s) — retrying in %ds",
+                    type(exc).__name__, exc, RECONNECT_DELAY
+                )
                 self._set_disconnected()
             if not self._stop_event.is_set():
                 await asyncio.sleep(RECONNECT_DELAY)
 
     async def _connect_and_run(self) -> None:
-        uri = f"ws://{self._host}:{self._port}"
+        uri = f"ws://{self._host}:{self._port}/"
         _LOGGER.info("Connecting to stove at %s (interface=%s)", uri, self._interface)
 
         extra_kwargs: dict = {}
         if self._interface:
-            # SO_BINDTODEVICE is the Linux-native way; available on HA OS
-            raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            raw_sock.setsockopt(
-                socket.SOL_SOCKET,
-                socket.SO_BINDTODEVICE,
-                self._interface.encode(),
-            )
-            raw_sock.setblocking(False)
-            # Let websockets do the actual TCP connect on this pre-bound socket
-            extra_kwargs["sock"] = raw_sock
+            try:
+                raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                raw_sock.setsockopt(
+                    socket.SOL_SOCKET,
+                    socket.SO_BINDTODEVICE,
+                    self._interface.encode(),
+                )
+                raw_sock.setblocking(False)
+                extra_kwargs["sock"] = raw_sock
+            except Exception as err:
+                _LOGGER.debug(
+                    "Could not bind to interface %s (%s); relying on kernel routing table",
+                    self._interface, err
+                )
 
+        # Do NOT pass origin="" which sends an empty Origin header.
+        # Pass origin=None so websockets omits the Origin header completely,
+        # matching what maestrogateway does with suppress_origin=True.
         async with websockets.connect(
             uri,
             ping_interval=PING_INTERVAL,
             ping_timeout=PING_TIMEOUT,
-            origin="",          # suppress origin header (stove expects none)
+            origin=None,
             **extra_kwargs,
         ) as ws:
             self._ws = ws
             self._connected = True
-            _LOGGER.info("Connected to stove")
+            _LOGGER.info("Connected to stove WebSocket")
             self._on_connected()
 
             # Kick off poll + send loops concurrently
@@ -237,7 +226,7 @@ class MaestroClient:
     async def _poll_loop(self, ws) -> None:
         """Send RecuperoInfo every scan_interval seconds."""
         while not self._stop_event.is_set():
-            _LOGGER.debug("Polling stove info")
+            _LOGGER.debug("Polling stove info: %s", CMD_GET_INFO)
             await ws.send(CMD_GET_INFO)
             await asyncio.sleep(self._scan_interval)
 
@@ -263,10 +252,10 @@ class MaestroClient:
 
         if msg_type == MSG_TYPE_INFO:
             state = _parse_info_frame(message)
-            _LOGGER.debug("State update: %s fields", len(state))
+            _LOGGER.debug("State update: %s fields parsed", len(state))
             self._on_state(state)
         elif msg_type == MSG_TYPE_PING:
-            pass  # handled by websockets keep-alive
+            pass  # keepalive
         elif msg_type == MSG_TYPE_STRING_DATA:
             _LOGGER.debug("String data: %s", message)
         else:
