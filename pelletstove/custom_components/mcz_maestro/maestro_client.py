@@ -31,12 +31,6 @@ PING_INTERVAL = 5    # seconds
 PING_TIMEOUT = 2     # seconds
 
 
-def _seconds_to_hms(seconds: int) -> str:
-    h, rem = divmod(seconds, 3600)
-    m, s = divmod(rem, 60)
-    return f"{h}:{m:02d}:{s:02d}"
-
-
 def _parse_info_frame(message: str) -> dict:
     """Parse a '01|hex|hex|...' info frame into a dict of named values."""
     parts = message.split("|")
@@ -55,7 +49,8 @@ def _parse_info_frame(message: str) -> dict:
         if vtype == "temperature":
             result[name] = int_val / 2.0
         elif vtype == "timespan":
-            result[name] = _seconds_to_hms(int_val)
+            # Convert seconds to whole hours to prevent per-second/15s logbook flooding
+            result[name] = int_val // 3600
         elif vtype == "3way":
             result[name] = "Sani" if int_val == 1 else "Risc"
         elif vtype == "brazier":

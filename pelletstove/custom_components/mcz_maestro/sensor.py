@@ -126,6 +126,9 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
     MaestroSensorDescription(
         key="Total_Operating_Hours",
         name="Total Operating Hours",
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
         icon="mdi:clock-outline",
         entity_registry_enabled_default=False,
     ),
