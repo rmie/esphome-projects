@@ -15,7 +15,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
+    UnitOfMass,
     UnitOfTemperature,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -101,12 +103,6 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
         native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:cog-outline",
-        entity_registry_enabled_default=False,
-    ),
-    MaestroSensorDescription(
-        key="Fan_State",
-        name="Fan State",
-        icon="mdi:fan",
         entity_registry_enabled_default=False,
     ),
     MaestroSensorDescription(
@@ -197,6 +193,29 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:silo",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Remaining_Weight",
+        name="Pellet Remaining Weight",
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:weight-kilogram",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Burn_Rate",
+        name="Pellet Burn Rate",
+        native_unit_of_measurement="kg/h",
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:fire-alert",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Time_Remaining",
+        name="Pellet Time Remaining",
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:timer-sand",
     ),
     MaestroSensorDescription(
         key="Pellet_Last_Refill",

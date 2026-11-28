@@ -1,9 +1,10 @@
-"""Coordinator: owns the MaestroClient, integrates pellet consumption, and distributes state."""
+"""Coordinator: owns the MaestroClient, integrates pellet consumption, and predicts remaining time."""
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
+from collections import deque
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +31,8 @@ STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.storage"
 
 DEFAULT_BAG_CAPACITY = 350000.0  # rotations per bag (~15kg)
+BAG_WEIGHT_KG = 15.0             # standard pellet bag weight
+ROLLING_WINDOW_SECONDS = 900.0   # 15 minutes rolling window for rate calculation
 
 
 class MaestroCoordinator(DataUpdateCoordinator):
@@ -56,6 +59,10 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self.bag_capacity: float = DEFAULT_BAG_CAPACITY
         self.last_refill: str | None = None
         self._last_rpm_time: float | None = None
+
+        # Rolling window history for burn rate: deque of (monotonic_timestamp, total_rotations)
+        self._rate_history: deque[tuple[float, float]] = deque()
+        self._last_active_burn_rate_kg_h: float = 0.0
 
     @property
     def client_connected(self) -> bool:
@@ -130,15 +137,46 @@ class MaestroCoordinator(DataUpdateCoordinator):
             self.async_set_updated_data(dict(self.data))
 
     def _inject_pellet_metrics(self, state: dict) -> None:
-        """Add calculated pellet metrics into the state dict for entities."""
+        """Add calculated pellet metrics and predictions into state dict."""
+        now = time.monotonic()
         state["Pellet_Total_Rotations"] = round(self.total_rotations)
         state["Pellet_Rotations_Since_Refill"] = round(self.rotations_since_refill)
         state["Pellet_Last_Refill"] = self.last_refill
         state["Pellet_Bag_Capacity"] = self.bag_capacity
 
-        # Calculate remaining hopper level % (0 to 100)
-        remaining_pct = max(0.0, min(100.0, 100.0 * (1.0 - (self.rotations_since_refill / self.bag_capacity))))
+        # Remaining capacity
+        remaining_rotations = max(0.0, self.bag_capacity - self.rotations_since_refill)
+        remaining_pct = max(0.0, min(100.0, 100.0 * (remaining_rotations / self.bag_capacity)))
+        remaining_weight_kg = (remaining_rotations / self.bag_capacity) * BAG_WEIGHT_KG
+
         state["Pellet_Hopper_Level"] = round(remaining_pct, 1)
+        state["Pellet_Remaining_Weight"] = round(remaining_weight_kg, 1)
+
+        # Calculate burn rate over the rolling window
+        current_rate_kg_h = 0.0
+        time_remaining_hours: float | None = None
+
+        if len(self._rate_history) >= 2:
+            oldest_time, oldest_rot = self._rate_history[0]
+            elapsed_window = now - oldest_time
+            delta_rot = self.total_rotations - oldest_rot
+
+            if elapsed_window >= 60.0 and delta_rot > 0:
+                rotations_per_hour = (delta_rot / elapsed_window) * 3600.0
+                current_rate_kg_h = (rotations_per_hour / self.bag_capacity) * BAG_WEIGHT_KG
+                self._last_active_burn_rate_kg_h = current_rate_kg_h
+
+        # If stove is burning right now, use active rate; if idle/off, report 0 rate
+        is_burning = state.get("Power") == 1
+        effective_rate = current_rate_kg_h if (is_burning and current_rate_kg_h > 0.05) else 0.0
+        state["Pellet_Burn_Rate"] = round(effective_rate, 2)
+
+        # Predict remaining burn time (hours)
+        pred_rate = current_rate_kg_h if current_rate_kg_h > 0.05 else self._last_active_burn_rate_kg_h
+        if pred_rate > 0.05 and remaining_weight_kg > 0:
+            time_remaining_hours = round(remaining_weight_kg / pred_rate, 1)
+
+        state["Pellet_Time_Remaining"] = time_remaining_hours
 
     # ------------------------------------------------------------------
     # Commands
@@ -189,7 +227,13 @@ class MaestroCoordinator(DataUpdateCoordinator):
 
         self._last_rpm_time = now
 
-        # Inject pellet fields into coordinator data
+        # Maintain rolling window buffer for burn rate
+        self._rate_history.append((now, self.total_rotations))
+        cutoff = now - ROLLING_WINDOW_SECONDS
+        while self._rate_history and self._rate_history[0][0] < cutoff:
+            self._rate_history.popleft()
+
+        # Inject pellet fields & predictions into coordinator data
         self._inject_pellet_metrics(state)
         self.async_set_updated_data(state)
 
