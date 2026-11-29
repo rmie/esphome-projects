@@ -506,7 +506,8 @@ lvgl:
             y: 60
             width: 480
             height: 420
-            tab_bar_height: 44
+            position: TOP
+            size: 44
             tabs:
               # ----------------------------------------------------------------
               # TAB 1: FIX / FIXED POWER MODE
