@@ -226,9 +226,9 @@ sensor:
             value: !lambda 'return (int) x;'
             indicator:
               bg_color: !lambda |-
-                if (x <= 20) return 0xEF4444;
-                else if (x <= 40) return 0xF59E0B;
-                else return 0x10B981;
+                if (x <= 20) return lv_color_hex(0xEF4444);
+                else if (x <= 40) return lv_color_hex(0xF59E0B);
+                else return lv_color_hex(0x10B981);
 
   - platform: homeassistant
     id: ha_remaining_weight
@@ -302,7 +302,7 @@ binary_sensor:
       then:
         - lvgl.label.update:
             id: lbl_diag_wifi
-            text: !lambda 'return x ? "WLAN: Verbunden mit HA" : "WLAN: Direktverbindung Ofen";'
+            text: !lambda 'return std::string(x ? "WLAN: Verbunden mit HA" : "WLAN: Direktverbindung Ofen");'
 
 # ------------------------------------------------------------------------------
 # Helper Scripts
@@ -495,7 +495,7 @@ lvgl:
                             lv_label_set_text(id(lbl_modal_pwr_btn), "Einschalten");
                             lv_obj_set_style_bg_color(id(btn_modal_pwr_confirm), lv_color_hex(0x10B981), 0);
                           }
-                          lv_obj_clear_flag(id(modal_power), LV_OBJ_FLAG_HIDDEN);
+                          lv_obj_set_hidden(id(modal_power), false);
 
         # ======================================================================
         # MAIN TABVIEW (Tabs: Fix, Thermostat, Diagnose)
@@ -541,7 +541,7 @@ lvgl:
                                 id(target_control_mode) = "Manual";
                                 lv_label_set_text(id(lbl_modal_mode_title), "Festleistung aktivieren?");
                                 lv_label_set_text(id(lbl_modal_mode_text), "Soll der Ofen auf manuelle Brennstufe (Fix) umschalten?");
-                                lv_obj_clear_flag(id(modal_mode), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_set_hidden(id(modal_mode), false);
                               }
 
                   # Section 1: Brennstufe (Power Level 1-5)
@@ -861,7 +861,7 @@ lvgl:
                                 id(target_control_mode) = "Automatic";
                                 lv_label_set_text(id(lbl_modal_mode_title), "Thermostat aktivieren?");
                                 lv_label_set_text(id(lbl_modal_mode_text), "Soll der Ofen auf automatische Raumtemperaturregelung umschalten?");
-                                lv_obj_clear_flag(id(modal_mode), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_set_hidden(id(modal_mode), false);
                               }
 
                   # Decrement Button [-]
