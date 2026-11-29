@@ -30,9 +30,11 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.storage"
 
-DEFAULT_BAG_CAPACITY = 350000.0  # rotations per bag (~15kg)
-BAG_WEIGHT_KG = 15.0             # standard pellet bag weight
-ROLLING_WINDOW_SECONDS = 900.0   # 15 minutes rolling window for rate calculation
+DEFAULT_BAG_CAPACITY = 350000.0   # rotations per bag (~15kg)
+BAG_WEIGHT_KG = 15.0              # standard pellet bag weight
+ROLLING_WINDOW_SECONDS = 900.0    # 15 minutes rolling window for rate calculation
+MIN_ACTIVE_BURN_RATE_KG_H = 0.25  # minimum plausible burn rate (stoves min is ~0.6 kg/h)
+DEFAULT_NOMINAL_BURN_RATE = 0.90  # fallback nominal burn rate if no history yet (~Power 2)
 
 
 class MaestroCoordinator(DataUpdateCoordinator):
@@ -58,11 +60,11 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self.rotations_since_refill: float = 0.0
         self.bag_capacity: float = DEFAULT_BAG_CAPACITY
         self.last_refill: str | None = None
+        self._last_active_burn_rate_kg_h: float = DEFAULT_NOMINAL_BURN_RATE
         self._last_rpm_time: float | None = None
 
         # Rolling window history for burn rate: deque of (monotonic_timestamp, total_rotations)
         self._rate_history: deque[tuple[float, float]] = deque()
-        self._last_active_burn_rate_kg_h: float = 0.0
 
     @property
     def client_connected(self) -> bool:
@@ -82,6 +84,9 @@ class MaestroCoordinator(DataUpdateCoordinator):
             self.rotations_since_refill = float(stored_data.get("rotations_since_refill", 0.0))
             self.bag_capacity = float(stored_data.get("bag_capacity", DEFAULT_BAG_CAPACITY))
             self.last_refill = stored_data.get("last_refill")
+            stored_rate = stored_data.get("last_active_burn_rate")
+            if stored_rate and float(stored_rate) >= MIN_ACTIVE_BURN_RATE_KG_H:
+                self._last_active_burn_rate_kg_h = float(stored_rate)
 
         opts = self._entry.data
         self._client = MaestroClient(
@@ -111,6 +116,7 @@ class MaestroCoordinator(DataUpdateCoordinator):
                 "rotations_since_refill": round(self.rotations_since_refill, 1),
                 "bag_capacity": self.bag_capacity,
                 "last_refill": self.last_refill,
+                "last_active_burn_rate": round(self._last_active_burn_rate_kg_h, 3),
             }
         )
 
@@ -152,31 +158,42 @@ class MaestroCoordinator(DataUpdateCoordinator):
         state["Pellet_Hopper_Level"] = round(remaining_pct, 1)
         state["Pellet_Remaining_Weight"] = round(remaining_weight_kg, 1)
 
-        # Calculate burn rate over the rolling window
-        current_rate_kg_h = 0.0
-        time_remaining_hours: float | None = None
+        # Check if the stove is in an active feeding/burning state (Power 1..5)
+        raw_state = state.get("Stove_State")
+        try:
+            stove_state = int(raw_state) if raw_state is not None else 0
+        except (ValueError, TypeError):
+            stove_state = 0
 
-        if len(self._rate_history) >= 2:
+        rpm = state.get("RPM_WormWheel_Live") or 0
+        is_actively_feeding = (11 <= stove_state <= 15) and (rpm > 0)
+
+        current_rate_kg_h = 0.0
+
+        if is_actively_feeding and len(self._rate_history) >= 2:
             oldest_time, oldest_rot = self._rate_history[0]
             elapsed_window = now - oldest_time
             delta_rot = self.total_rotations - oldest_rot
 
             if elapsed_window >= 60.0 and delta_rot > 0:
                 rotations_per_hour = (delta_rot / elapsed_window) * 3600.0
-                current_rate_kg_h = (rotations_per_hour / self.bag_capacity) * BAG_WEIGHT_KG
-                self._last_active_burn_rate_kg_h = current_rate_kg_h
+                calc_rate = (rotations_per_hour / self.bag_capacity) * BAG_WEIGHT_KG
+                if calc_rate >= MIN_ACTIVE_BURN_RATE_KG_H:
+                    current_rate_kg_h = calc_rate
+                    self._last_active_burn_rate_kg_h = calc_rate
 
-        # If stove is burning right now, use active rate; if idle/off, report 0 rate
-        is_burning = state.get("Power") == 1
-        effective_rate = current_rate_kg_h if (is_burning and current_rate_kg_h > 0.05) else 0.0
-        state["Pellet_Burn_Rate"] = round(effective_rate, 2)
+        # Live burn rate: only positive if actively feeding
+        state["Pellet_Burn_Rate"] = round(current_rate_kg_h, 2)
 
-        # Predict remaining burn time (hours)
-        pred_rate = current_rate_kg_h if current_rate_kg_h > 0.05 else self._last_active_burn_rate_kg_h
-        if pred_rate > 0.05 and remaining_weight_kg > 0:
-            time_remaining_hours = round(remaining_weight_kg / pred_rate, 1)
+        # Time remaining:
+        # When actively burning, use current rate;
+        # When cooling down or off, use the last active rate (prevents division by zero / decaying rate explosion)
+        effective_pred_rate = current_rate_kg_h if current_rate_kg_h >= MIN_ACTIVE_BURN_RATE_KG_H else self._last_active_burn_rate_kg_h
 
-        state["Pellet_Time_Remaining"] = time_remaining_hours
+        if effective_pred_rate >= MIN_ACTIVE_BURN_RATE_KG_H and remaining_weight_kg > 0:
+            state["Pellet_Time_Remaining"] = round(remaining_weight_kg / effective_pred_rate, 1)
+        else:
+            state["Pellet_Time_Remaining"] = None
 
     # ------------------------------------------------------------------
     # Commands
@@ -227,11 +244,23 @@ class MaestroCoordinator(DataUpdateCoordinator):
 
         self._last_rpm_time = now
 
-        # Maintain rolling window buffer for burn rate
-        self._rate_history.append((now, self.total_rotations))
-        cutoff = now - ROLLING_WINDOW_SECONDS
-        while self._rate_history and self._rate_history[0][0] < cutoff:
-            self._rate_history.popleft()
+        # Only accumulate rate history while actively feeding pellets
+        raw_state = state.get("Stove_State")
+        try:
+            stove_state = int(raw_state) if raw_state is not None else 0
+        except (ValueError, TypeError):
+            stove_state = 0
+
+        if (11 <= stove_state <= 15) and ((rpm or 0) > 0):
+            self._rate_history.append((now, self.total_rotations))
+            cutoff = now - ROLLING_WINDOW_SECONDS
+            while self._rate_history and self._rate_history[0][0] < cutoff:
+                self._rate_history.popleft()
+        else:
+            # Feeder is stopped (cooling down, extinguishing, off, or pause)
+            # Clear the rate history buffer so old rotations don't create a false decaying rate
+            if self._rate_history:
+                self._rate_history.clear()
 
         # Inject pellet fields & predictions into coordinator data
         self._inject_pellet_metrics(state)
