@@ -132,6 +132,14 @@ font:
     bpp: 4
 
 # ------------------------------------------------------------------------------
+# Global Variables
+# ------------------------------------------------------------------------------
+globals:
+  - id: target_control_mode
+    type: std::string
+    initial_value: '""'
+
+# ------------------------------------------------------------------------------
 # Home Assistant Imported Entities
 # ------------------------------------------------------------------------------
 sensor:
@@ -149,26 +157,16 @@ sensor:
     entity_id: number.eg_mcz_pellet_stove_power_level
     on_value:
       then:
-        - lvgl.widget.update:
-            id: bar_p1
-            state:
-              checked: !lambda 'return int(x) >= 1;'
-        - lvgl.widget.update:
-            id: bar_p2
-            state:
-              checked: !lambda 'return int(x) >= 2;'
-        - lvgl.widget.update:
-            id: bar_p3
-            state:
-              checked: !lambda 'return int(x) >= 3;'
-        - lvgl.widget.update:
-            id: bar_p4
-            state:
-              checked: !lambda 'return int(x) >= 4;'
-        - lvgl.widget.update:
-            id: bar_p5
-            state:
-              checked: !lambda 'return int(x) >= 5;'
+        - lambda: |-
+            int p = int(x);
+            lv_obj_t* bars[5] = {id(bar_p1), id(bar_p2), id(bar_p3), id(bar_p4), id(bar_p5)};
+            for (int i = 0; i < 5; i++) {
+              if ((i + 1) <= p) {
+                lv_obj_add_state(bars[i], LV_STATE_CHECKED);
+              } else {
+                lv_obj_clear_state(bars[i], LV_STATE_CHECKED);
+              }
+            }
 
   - platform: homeassistant
     id: ha_target_temp
@@ -221,6 +219,16 @@ sensor:
   - platform: homeassistant
     id: ha_hopper_level
     entity_id: sensor.eg_mcz_pellet_stove_pellet_hopper_level
+    on_value:
+      then:
+        - lvgl.bar.update:
+            id: bar_fuel_level
+            value: !lambda 'return (int) x;'
+            indicator:
+              bg_color: !lambda |-
+                if (x <= 20) return 0xEF4444;
+                else if (x <= 40) return 0xF59E0B;
+                else return 0x10B981;
 
   - platform: homeassistant
     id: ha_remaining_weight
@@ -242,6 +250,21 @@ text_sensor:
         - lvgl.label.update:
             id: lbl_header_state
             text: !lambda 'return x;'
+        - lambda: |-
+            std::string s = x;
+            if (s.find("Alarm") != std::string::npos || s.find("Fehler") != std::string::npos) {
+              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0xEF4444), 0);
+              lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xEF4444), 0);
+            } else if (s.find("Kühl") != std::string::npos || s.find("Cool") != std::string::npos) {
+              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0x06B6D4), 0);
+              lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x06B6D4), 0);
+            } else if (s.find("Aus") != std::string::npos || s.find("Off") != std::string::npos) {
+              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0x4B5563), 0);
+              lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x9CA3AF), 0);
+            } else {
+              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0xF59E0B), 0);
+              lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xF59E0B), 0);
+            }
 
   - platform: homeassistant
     id: ha_control_mode
@@ -263,10 +286,14 @@ binary_sensor:
     entity_id: switch.eg_mcz_pellet_stove_power
     on_state:
       then:
-        - lvgl.widget.update:
-            id: btn_header_power
-            state:
-              checked: !lambda 'return x;'
+        - lambda: |-
+            if (x) {
+              lv_obj_set_style_border_color(id(btn_header_power), lv_color_hex(0x10B981), 0);
+              lv_obj_set_style_text_color(id(lbl_header_power_icon), lv_color_hex(0x10B981), 0);
+            } else {
+              lv_obj_set_style_border_color(id(btn_header_power), lv_color_hex(0x4B5563), 0);
+              lv_obj_set_style_text_color(id(lbl_header_power_icon), lv_color_hex(0x6B7280), 0);
+            }
 
   - platform: homeassistant
     id: ha_stove_connected
@@ -286,15 +313,53 @@ script:
       - lambda: |-
           std::string mode = id(ha_control_mode).state;
           bool is_thermo = (mode == "Automatic" || mode == "thermostat" || mode == "auto");
-          // Update Tab label indicators
-          // When in Fix mode: Tab 1 has bullet dot, Tab 2 is plain
-          // When in Thermo mode: Tab 1 is plain, Tab 2 has bullet dot
+
+          if (!is_thermo) {
+            lv_label_set_text(id(lbl_mode_badge_fix), "✓ Festleistung aktiv");
+            lv_obj_set_style_bg_color(id(btn_mode_badge_fix), lv_color_hex(0x064E3B), 0);
+            lv_obj_set_style_border_color(id(btn_mode_badge_fix), lv_color_hex(0x10B981), 0);
+            lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x10B981), 0);
+
+            lv_label_set_text(id(lbl_mode_badge_thermo), "○ Thermostat inaktiv — Tippen zum Aktivieren");
+            lv_obj_set_style_bg_color(id(btn_mode_badge_thermo), lv_color_hex(0x1F2430), 0);
+            lv_obj_set_style_border_color(id(btn_mode_badge_thermo), lv_color_hex(0x4B5563), 0);
+            lv_obj_set_style_text_color(id(lbl_mode_badge_thermo), lv_color_hex(0x9CA3AF), 0);
+          } else {
+            lv_label_set_text(id(lbl_mode_badge_fix), "○ Fix-Modus inaktiv — Tippen zum Aktivieren");
+            lv_obj_set_style_bg_color(id(btn_mode_badge_fix), lv_color_hex(0x1F2430), 0);
+            lv_obj_set_style_border_color(id(btn_mode_badge_fix), lv_color_hex(0x4B5563), 0);
+            lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x9CA3AF), 0);
+
+            lv_label_set_text(id(lbl_mode_badge_thermo), "✓ Thermostat aktiv");
+            lv_obj_set_style_bg_color(id(btn_mode_badge_thermo), lv_color_hex(0x064E3B), 0);
+            lv_obj_set_style_border_color(id(btn_mode_badge_thermo), lv_color_hex(0x10B981), 0);
+            lv_obj_set_style_text_color(id(lbl_mode_badge_thermo), lv_color_hex(0x10B981), 0);
+          }
 
   - id: update_fan_buttons
     then:
       - lambda: |-
           std::string fan = id(ha_fan_mode).state;
-          // Synchronize check state of fan stepped bars
+          int level = 0;
+          bool is_off = (fan == "Off" || fan == "off" || fan == "0");
+          bool is_auto = (fan == "Auto" || fan == "auto" || fan == "6");
+          if (!is_off && !is_auto) {
+            level = atoi(fan.c_str());
+          }
+          if (is_off) lv_obj_add_state(id(bar_f_off), LV_STATE_CHECKED);
+          else lv_obj_clear_state(id(bar_f_off), LV_STATE_CHECKED);
+
+          if (is_auto) lv_obj_add_state(id(bar_f_auto), LV_STATE_CHECKED);
+          else lv_obj_clear_state(id(bar_f_auto), LV_STATE_CHECKED);
+
+          lv_obj_t* bars[5] = {id(bar_f1), id(bar_f2), id(bar_f3), id(bar_f4), id(bar_f5)};
+          for (int i = 0; i < 5; i++) {
+            if (!is_off && !is_auto && (i + 1) <= level) {
+              lv_obj_add_state(bars[i], LV_STATE_CHECKED);
+            } else {
+              lv_obj_clear_state(bars[i], LV_STATE_CHECKED);
+            }
+          }
 
 # ------------------------------------------------------------------------------
 # LVGL UI Specification
@@ -303,7 +368,6 @@ lvgl:
   bg_color: 0x1A1D24
 
   style_definitions:
-    # Common text styles
     - id: style_text_small
       text_font: font_small
       text_color: 0x9AA0A6
@@ -320,26 +384,12 @@ lvgl:
       text_font: font_huge
       text_color: 0xFFFFFF
 
-    # Cards and containers
     - id: style_card
       bg_color: 0x222630
       border_color: 0x2E3440
       border_width: 1
       radius: 12
       pad_all: 12
-
-    # Accent buttons & states
-    - id: style_amber_accent
-      bg_color: 0xD97706
-      text_color: 0xFFFFFF
-      radius: 20
-
-    - id: style_pill_badge
-      bg_color: 0x2E3440
-      border_color: 0xD97706
-      border_width: 1
-      radius: 20
-      text_color: 0xF59E0B
 
   pages:
     - id: page_main
@@ -364,12 +414,27 @@ lvgl:
                   x: 8
                   y: 4
                   width: 130
-                  height: 40
-                  radius: 20
+                  height: 42
+                  radius: 21
                   bg_color: 0x242A36
                   border_color: 0x10B981
                   border_width: 1
+                  pad_all: 0
                   widgets:
+                    - bar:
+                        id: bar_fuel_level
+                        x: 0
+                        y: 0
+                        width: 130
+                        height: 42
+                        radius: 21
+                        min_value: 0
+                        max_value: 100
+                        value: 50
+                        bg_color: 0x242A36
+                        indicator:
+                          bg_color: 0x10B981
+                          radius: 21
                     - label:
                         id: lbl_header_hours
                         align: CENTER
@@ -385,8 +450,8 @@ lvgl:
                   x: 148
                   y: 4
                   width: 250
-                  height: 40
-                  radius: 20
+                  height: 42
+                  radius: 21
                   bg_color: 0x2E3440
                   border_color: 0xF59E0B
                   border_width: 1
@@ -403,20 +468,34 @@ lvgl:
                   x: 412
                   y: 4
                   width: 52
-                  height: 40
-                  radius: 20
+                  height: 42
+                  radius: 21
                   bg_color: 0x242A36
                   border_color: 0x10B981
                   border_width: 2
                   widgets:
                     - label:
+                        id: lbl_header_power_icon
                         align: CENTER
                         text: "⏻"
                         text_font: font_medium
                         text_color: 0x10B981
                   on_click:
                     then:
-                      - lvgl.widget.show: modal_power
+                      - lambda: |-
+                          bool on = id(ha_stove_power).state;
+                          if (on) {
+                            lv_label_set_text(id(lbl_modal_pwr_title), "Ofen ausschalten?");
+                            lv_label_set_text(id(lbl_modal_pwr_text), "Der Ofen beginnt den Ausbrand- und Kühlzyklus. Das Rauchgasgebläse läuft nach.");
+                            lv_label_set_text(id(lbl_modal_pwr_btn), "Ausschalten");
+                            lv_obj_set_style_bg_color(id(btn_modal_pwr_confirm), lv_color_hex(0xEF4444), 0);
+                          } else {
+                            lv_label_set_text(id(lbl_modal_pwr_title), "Ofen einschalten?");
+                            lv_label_set_text(id(lbl_modal_pwr_text), "Der Ofen startet den automatischen Zündzyklus.");
+                            lv_label_set_text(id(lbl_modal_pwr_btn), "Einschalten");
+                            lv_obj_set_style_bg_color(id(btn_modal_pwr_confirm), lv_color_hex(0x10B981), 0);
+                          }
+                          lv_obj_clear_flag(id(modal_power), LV_OBJ_FLAG_HIDDEN);
 
         # ======================================================================
         # MAIN TABVIEW (Tabs: Fix, Thermostat, Diagnose)
@@ -435,18 +514,47 @@ lvgl:
               - id: tab_fix
                 name: "Fix"
                 widgets:
+                  # Mode Badge Button (Option B: Tap to switch if inactive)
+                  - button:
+                      id: btn_mode_badge_fix
+                      x: 16
+                      y: 8
+                      width: 448
+                      height: 32
+                      radius: 16
+                      bg_color: 0x064E3B
+                      border_color: 0x10B981
+                      border_width: 1
+                      widgets:
+                        - label:
+                            id: lbl_mode_badge_fix
+                            align: CENTER
+                            text: "✓ Festleistung aktiv"
+                            text_font: font_small
+                            text_color: 0x10B981
+                      on_click:
+                        then:
+                          - lambda: |-
+                              std::string current = id(ha_control_mode).state;
+                              if (current == "Automatic" || current == "thermostat" || current == "auto") {
+                                id(target_control_mode) = "Manual";
+                                lv_label_set_text(id(lbl_modal_mode_title), "Festleistung aktivieren?");
+                                lv_label_set_text(id(lbl_modal_mode_text), "Soll der Ofen auf manuelle Brennstufe (Fix) umschalten?");
+                                lv_obj_clear_flag(id(modal_mode), LV_OBJ_FLAG_HIDDEN);
+                              }
+
                   # Section 1: Brennstufe (Power Level 1-5)
                   - label:
-                      x: 12
-                      y: 8
+                      x: 16
+                      y: 46
                       text: "Brennstufe"
                       styles: style_text_medium
 
                   - obj:
-                      x: 8
-                      y: 36
+                      x: 16
+                      y: 72
                       width: 448
-                      height: 140
+                      height: 110
                       bg_opa: TRANSP
                       border_width: 0
                       pad_all: 0
@@ -455,11 +563,14 @@ lvgl:
                         - button:
                             id: bar_p1
                             x: 0
-                            y: 80
+                            y: 70
                             width: 82
-                            height: 60
+                            height: 40
                             radius: 8
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0xD97706
                             widgets:
                               - label: { align: CENTER, text: "1", styles: style_text_medium }
                             on_click:
@@ -473,11 +584,14 @@ lvgl:
                         - button:
                             id: bar_p2
                             x: 90
-                            y: 60
+                            y: 55
                             width: 82
-                            height: 80
+                            height: 55
                             radius: 8
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0xD97706
                             widgets:
                               - label: { align: CENTER, text: "2", styles: style_text_medium }
                             on_click:
@@ -493,9 +607,12 @@ lvgl:
                             x: 180
                             y: 40
                             width: 82
-                            height: 100
+                            height: 70
                             radius: 8
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0xD97706
                             widgets:
                               - label: { align: CENTER, text: "3", styles: style_text_medium }
                             on_click:
@@ -509,11 +626,14 @@ lvgl:
                         - button:
                             id: bar_p4
                             x: 270
-                            y: 20
+                            y: 25
                             width: 82
-                            height: 120
+                            height: 85
                             radius: 8
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0xD97706
                             widgets:
                               - label: { align: CENTER, text: "4", styles: style_text_medium }
                             on_click:
@@ -527,11 +647,14 @@ lvgl:
                         - button:
                             id: bar_p5
                             x: 360
-                            y: 0
+                            y: 10
                             width: 82
-                            height: 140
+                            height: 100
                             radius: 8
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0xD97706
                             widgets:
                               - label: { align: CENTER, text: "5", styles: style_text_medium }
                             on_click:
@@ -544,16 +667,16 @@ lvgl:
 
                   # Section 2: Lüfterstufe (Fan Speed OFF, 1..5, AUTO)
                   - label:
-                      x: 12
-                      y: 186
+                      x: 16
+                      y: 190
                       text: "Lüfterstufe"
                       styles: style_text_medium
 
                   - obj:
-                      x: 8
-                      y: 214
+                      x: 16
+                      y: 216
                       width: 448
-                      height: 140
+                      height: 110
                       bg_opa: TRANSP
                       border_width: 0
                       pad_all: 0
@@ -561,11 +684,14 @@ lvgl:
                         - button:
                             id: bar_f_off
                             x: 0
-                            y: 90
+                            y: 60
                             width: 58
                             height: 50
                             radius: 6
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0x06B6D4
                             widgets:
                               - label: { align: CENTER, text: "OFF", text_font: font_small }
                             on_click:
@@ -579,11 +705,14 @@ lvgl:
                         - button:
                             id: bar_f1
                             x: 64
-                            y: 75
+                            y: 50
                             width: 58
-                            height: 65
+                            height: 60
                             radius: 6
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0x06B6D4
                             widgets:
                               - label: { align: CENTER, text: "1", styles: style_text_medium }
                             on_click:
@@ -597,11 +726,14 @@ lvgl:
                         - button:
                             id: bar_f2
                             x: 128
-                            y: 60
+                            y: 40
                             width: 58
-                            height: 80
+                            height: 70
                             radius: 6
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0x06B6D4
                             widgets:
                               - label: { align: CENTER, text: "2", styles: style_text_medium }
                             on_click:
@@ -615,11 +747,14 @@ lvgl:
                         - button:
                             id: bar_f3
                             x: 192
-                            y: 45
+                            y: 30
                             width: 58
-                            height: 95
+                            height: 80
                             radius: 6
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0x06B6D4
                             widgets:
                               - label: { align: CENTER, text: "3", styles: style_text_medium }
                             on_click:
@@ -633,11 +768,14 @@ lvgl:
                         - button:
                             id: bar_f4
                             x: 256
-                            y: 30
+                            y: 20
                             width: 58
-                            height: 110
+                            height: 90
                             radius: 6
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0x06B6D4
                             widgets:
                               - label: { align: CENTER, text: "4", styles: style_text_medium }
                             on_click:
@@ -651,11 +789,14 @@ lvgl:
                         - button:
                             id: bar_f5
                             x: 320
-                            y: 15
+                            y: 10
                             width: 58
-                            height: 125
+                            height: 100
                             radius: 6
-                            bg_color: 0x2E3440
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0x06B6D4
                             widgets:
                               - label: { align: CENTER, text: "5", styles: style_text_medium }
                             on_click:
@@ -671,11 +812,14 @@ lvgl:
                             x: 384
                             y: 0
                             width: 62
-                            height: 140
+                            height: 110
                             radius: 6
-                            bg_color: 0x06B6D4
+                            checkable: true
+                            bg_color: 0x242A36
+                            checked:
+                              bg_color: 0x06B6D4
                             widgets:
-                              - label: { align: CENTER, text: "AUTO", text_font: font_small, text_color: 0xFFFFFF }
+                              - label: { align: CENTER, text: "AUTO", text_font: font_small }
                             on_click:
                               then:
                                 - homeassistant.action:
@@ -690,43 +834,43 @@ lvgl:
               - id: tab_thermo
                 name: "Thermostat"
                 widgets:
-                  # Circular Arc Heating Dial
-                  - arc:
-                      id: arc_thermo
-                      x: 110
-                      y: 20
-                      width: 240
-                      height: 240
-                      min_value: 100
-                      max_value: 300
-                      arc_width: 16
-                      arc_color: 0xF59E0B
-                      arc_bg_color: 0x2E3440
-                      arc_bg_width: 16
-                      start_angle: 135
-                      end_angle: 45
+                  # Mode Badge Button (Option B: Tap to switch if inactive)
+                  - button:
+                      id: btn_mode_badge_thermo
+                      x: 16
+                      y: 8
+                      width: 448
+                      height: 32
+                      radius: 16
+                      bg_color: 0x1F2430
+                      border_color: 0x4B5563
+                      border_width: 1
                       widgets:
                         - label:
-                            id: lbl_thermo_target
+                            id: lbl_mode_badge_thermo
                             align: CENTER
-                            y: -10
-                            text: "21.5 °C"
-                            styles: style_text_large
-                        - label:
-                            id: lbl_thermo_room
-                            align: CENTER
-                            y: 30
-                            text: "Raum: --.- °C"
-                            styles: style_text_small
+                            text: "○ Thermostat inaktiv — Tippen zum Aktivieren"
+                            text_font: font_small
+                            text_color: 0x9CA3AF
+                      on_click:
+                        then:
+                          - lambda: |-
+                              std::string current = id(ha_control_mode).state;
+                              if (current != "Automatic" && current != "thermostat" && current != "auto") {
+                                id(target_control_mode) = "Automatic";
+                                lv_label_set_text(id(lbl_modal_mode_title), "Thermostat aktivieren?");
+                                lv_label_set_text(id(lbl_modal_mode_text), "Soll der Ofen auf automatische Raumtemperaturregelung umschalten?");
+                                lv_obj_clear_flag(id(modal_mode), LV_OBJ_FLAG_HIDDEN);
+                              }
 
                   # Decrement Button [-]
                   - button:
                       id: btn_temp_down
-                      x: 20
-                      y: 100
-                      width: 70
-                      height: 70
-                      radius: 35
+                      x: 25
+                      y: 110
+                      width: 64
+                      height: 64
+                      radius: 32
                       bg_color: 0x2E3440
                       widgets:
                         - label: { align: CENTER, text: "−", text_font: font_large }
@@ -738,14 +882,45 @@ lvgl:
                                 entity_id: number.eg_mcz_pellet_stove_temperature_setpoint
                                 value: !lambda 'return str_sprintf("%.1f", id(ha_target_temp).state - 0.5);'
 
+                  # Circular Arc Heating Dial
+                  - arc:
+                      id: arc_thermo
+                      x: 120
+                      y: 48
+                      width: 240
+                      height: 240
+                      min_value: 100
+                      max_value: 300
+                      arc_width: 16
+                      arc_color: 0x2E3440
+                      start_angle: 135
+                      end_angle: 45
+                      indicator:
+                        arc_width: 16
+                        arc_color: 0xF59E0B
+                        arc_rounded: true
+                      widgets:
+                        - label:
+                            id: lbl_thermo_target
+                            align: CENTER
+                            y: -12
+                            text: "21.5 °C"
+                            styles: style_text_large
+                        - label:
+                            id: lbl_thermo_room
+                            align: CENTER
+                            y: 28
+                            text: "Raum: --.- °C"
+                            styles: style_text_small
+
                   # Increment Button [+]
                   - button:
                       id: btn_temp_up
-                      x: 370
-                      y: 100
-                      width: 70
-                      height: 70
-                      radius: 35
+                      x: 391
+                      y: 110
+                      width: 64
+                      height: 64
+                      radius: 32
                       bg_color: 0x2E3440
                       widgets:
                         - label: { align: CENTER, text: "+", text_font: font_large }
@@ -757,26 +932,6 @@ lvgl:
                                 entity_id: number.eg_mcz_pellet_stove_temperature_setpoint
                                 value: !lambda 'return str_sprintf("%.1f", id(ha_target_temp).state + 0.5);'
 
-                  # Mode Activation / Switch Badge
-                  - button:
-                      id: btn_activate_thermo
-                      x: 140
-                      y: 280
-                      width: 180
-                      height: 44
-                      radius: 22
-                      bg_color: 0x2E3440
-                      border_color: 0xF59E0B
-                      border_width: 1
-                      widgets:
-                        - label:
-                            align: CENTER
-                            text: "Modus: Thermostat"
-                            styles: style_text_small
-                      on_click:
-                        then:
-                          - lvgl.widget.show: modal_mode
-
               # ----------------------------------------------------------------
               # TAB 3: DIAGNOSE (2x2 Cards Grid)
               # ----------------------------------------------------------------
@@ -785,10 +940,10 @@ lvgl:
                 widgets:
                   # Card 1: Rauchgasgebläse
                   - obj:
-                      x: 10
-                      y: 10
-                      width: 215
-                      height: 130
+                      x: 16
+                      y: 12
+                      width: 216
+                      height: 120
                       styles: style_card
                       widgets:
                         - label: { x: 8, y: 8, text: "Rauchgasgebläse", styles: style_text_small }
@@ -796,10 +951,10 @@ lvgl:
 
                   # Card 2: Rauchgastemperatur
                   - obj:
-                      x: 235
-                      y: 10
-                      width: 215
-                      height: 130
+                      x: 248
+                      y: 12
+                      width: 216
+                      height: 120
                       styles: style_card
                       widgets:
                         - label: { x: 8, y: 8, text: "Rauchgastemp.", styles: style_text_small }
@@ -807,10 +962,10 @@ lvgl:
 
                   # Card 3: Förderschnecke
                   - obj:
-                      x: 10
-                      y: 150
-                      width: 215
-                      height: 130
+                      x: 16
+                      y: 144
+                      width: 216
+                      height: 120
                       styles: style_card
                       widgets:
                         - label: { x: 8, y: 8, text: "Förderschnecke", styles: style_text_small }
@@ -818,10 +973,10 @@ lvgl:
 
                   # Card 4: Pelletvorrat
                   - obj:
-                      x: 235
-                      y: 150
-                      width: 215
-                      height: 130
+                      x: 248
+                      y: 144
+                      width: 216
+                      height: 120
                       styles: style_card
                       widgets:
                         - label: { x: 8, y: 8, text: "Pelletvorrat", styles: style_text_small }
@@ -830,8 +985,8 @@ lvgl:
                   # WLAN Footer
                   - obj:
                       x: 90
-                      y: 295
-                      width: 280
+                      y: 280
+                      width: 300
                       height: 38
                       radius: 19
                       bg_color: 0x1E222B
@@ -919,12 +1074,14 @@ lvgl:
             hidden: true
             widgets:
               - label:
+                  id: lbl_modal_pwr_title
                   x: 24
                   y: 20
                   text: "Ofen ausschalten?"
                   styles: style_text_large
 
               - label:
+                  id: lbl_modal_pwr_text
                   x: 24
                   y: 75
                   width: 350
@@ -945,6 +1102,7 @@ lvgl:
                       - lvgl.widget.hide: modal_power
 
               - button:
+                  id: btn_modal_pwr_confirm
                   x: 216
                   y: 190
                   width: 160
@@ -952,7 +1110,11 @@ lvgl:
                   radius: 12
                   bg_color: 0xEF4444
                   widgets:
-                    - label: { align: CENTER, text: "Ausschalten", styles: style_text_medium }
+                    - label:
+                        id: lbl_modal_pwr_btn
+                        align: CENTER
+                        text: "Ausschalten"
+                        styles: style_text_medium
                   on_click:
                     then:
                       - homeassistant.action:
@@ -961,7 +1123,7 @@ lvgl:
                             entity_id: switch.eg_mcz_pellet_stove_power
                       - lvgl.widget.hide: modal_power
 
-        # 3. Control Mode Switch Modal
+        # 3. Control Mode Switch Modal (Option B Confirmation)
         - obj:
             id: modal_mode
             x: 40
@@ -976,12 +1138,14 @@ lvgl:
             hidden: true
             widgets:
               - label:
+                  id: lbl_modal_mode_title
                   x: 24
                   y: 20
                   text: "Modus wechseln?"
                   styles: style_text_large
 
               - label:
+                  id: lbl_modal_mode_text
                   x: 24
                   y: 75
                   width: 350
@@ -1009,14 +1173,12 @@ lvgl:
                   radius: 12
                   bg_color: 0xF59E0B
                   widgets:
-                    - label: { align: CENTER, text: "Umschalten", styles: style_text_medium }
+                    - label: { align: CENTER, text: "Aktivieren", styles: style_text_medium }
                   on_click:
                     then:
                       - homeassistant.action:
                           action: select.select_option
                           data:
                             entity_id: select.eg_mcz_pellet_stove_control_mode
-                            option: !lambda |-
-                              std::string current = id(ha_control_mode).state;
-                              return (current == "Manual") ? "Automatic" : "Manual";
+                            option: !lambda 'return id(target_control_mode);'
                       - lvgl.widget.hide: modal_mode
