@@ -5,7 +5,7 @@
 
 substitutions:
   device_name: "display-livingroom"
-  friendly_name: "Display"
+  friendly_name: "MCZ Remote Display"
 
 packages:
   management: !include ../common/all.yaml
