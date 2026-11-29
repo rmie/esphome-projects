@@ -520,18 +520,7 @@ lvgl:
               bg_color: 0x14171E
               border_width: 0
               pad_all: 0
-            foobar:
-              bg_color: 0x1E222B
-              text_color: 0x9AA0A6
-              border_width: 0
-              radius: 0
-              checked:
-                bg_color: 0x242A36
-                text_color: 0xF59E0B
-                border_color: 0xF59E0B
-                border_width: 3
-                border_side: BOTTOM
-            content_style:
+                        content_style:
               bg_color: 0x1A1D24
               border_width: 0
               pad_all: 0
