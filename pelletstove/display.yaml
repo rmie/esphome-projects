@@ -18,6 +18,14 @@ esphome:
     - priority: 800
       then:
         - light.turn_on: display_backlight
+        - lambda: |-
+            // Ensure tabs have zero default padding and dark background
+            lv_obj_set_style_pad_all(id(tab_fix), 0, 0);
+            lv_obj_set_style_bg_color(id(tab_fix), lv_color_hex(0x1A1D24), 0);
+            lv_obj_set_style_pad_all(id(tab_thermo), 0, 0);
+            lv_obj_set_style_bg_color(id(tab_thermo), lv_color_hex(0x1A1D24), 0);
+            lv_obj_set_style_pad_all(id(tab_diag), 0, 0);
+            lv_obj_set_style_bg_color(id(tab_diag), lv_color_hex(0x1A1D24), 0);
   on_shutdown:
     - priority: 800
       then:
@@ -315,22 +323,22 @@ script:
           bool is_thermo = (mode == "Automatic" || mode == "thermostat" || mode == "auto");
 
           if (!is_thermo) {
-            lv_label_set_text(id(lbl_mode_badge_fix), "✓ Festleistung aktiv");
+            lv_label_set_text(id(lbl_mode_badge_fix), "Festleistung aktiv");
             lv_obj_set_style_bg_color(id(btn_mode_badge_fix), lv_color_hex(0x064E3B), 0);
             lv_obj_set_style_border_color(id(btn_mode_badge_fix), lv_color_hex(0x10B981), 0);
             lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x10B981), 0);
 
-            lv_label_set_text(id(lbl_mode_badge_thermo), "○ Thermostat inaktiv — Tippen zum Aktivieren");
+            lv_label_set_text(id(lbl_mode_badge_thermo), "Thermostat (inaktiv) — Tippen zum Aktivieren");
             lv_obj_set_style_bg_color(id(btn_mode_badge_thermo), lv_color_hex(0x1F2430), 0);
             lv_obj_set_style_border_color(id(btn_mode_badge_thermo), lv_color_hex(0x4B5563), 0);
             lv_obj_set_style_text_color(id(lbl_mode_badge_thermo), lv_color_hex(0x9CA3AF), 0);
           } else {
-            lv_label_set_text(id(lbl_mode_badge_fix), "○ Fix-Modus inaktiv — Tippen zum Aktivieren");
+            lv_label_set_text(id(lbl_mode_badge_fix), "Festleistung (inaktiv) — Tippen zum Aktivieren");
             lv_obj_set_style_bg_color(id(btn_mode_badge_fix), lv_color_hex(0x1F2430), 0);
             lv_obj_set_style_border_color(id(btn_mode_badge_fix), lv_color_hex(0x4B5563), 0);
             lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x9CA3AF), 0);
 
-            lv_label_set_text(id(lbl_mode_badge_thermo), "✓ Thermostat aktiv");
+            lv_label_set_text(id(lbl_mode_badge_thermo), "Thermostat aktiv");
             lv_obj_set_style_bg_color(id(btn_mode_badge_thermo), lv_color_hex(0x064E3B), 0);
             lv_obj_set_style_border_color(id(btn_mode_badge_thermo), lv_color_hex(0x10B981), 0);
             lv_obj_set_style_text_color(id(lbl_mode_badge_thermo), lv_color_hex(0x10B981), 0);
@@ -395,7 +403,7 @@ lvgl:
     - id: page_main
       widgets:
         # ======================================================================
-        # TOP PERSISTENT HEADER BAR (Height: ~60px)
+        # TOP PERSISTENT HEADER BAR (Height: 60px)
         # ======================================================================
         - obj:
             id: header_bar
@@ -406,16 +414,16 @@ lvgl:
             bg_color: 0x14171E
             border_width: 0
             radius: 0
-            pad_all: 8
+            pad_all: 0
             widgets:
               # Fuel / Hours Remaining (Tap triggers Refill Modal)
               - button:
                   id: btn_header_fuel
-                  x: 8
-                  y: 4
+                  x: 16
+                  y: 8
                   width: 130
-                  height: 42
-                  radius: 21
+                  height: 44
+                  radius: 22
                   bg_color: 0x242A36
                   border_color: 0x10B981
                   border_width: 1
@@ -426,15 +434,15 @@ lvgl:
                         x: 0
                         y: 0
                         width: 130
-                        height: 42
-                        radius: 21
+                        height: 44
+                        radius: 22
                         min_value: 0
                         max_value: 100
                         value: 50
                         bg_color: 0x242A36
                         indicator:
                           bg_color: 0x10B981
-                          radius: 21
+                          radius: 22
                     - label:
                         id: lbl_header_hours
                         align: CENTER
@@ -447,11 +455,11 @@ lvgl:
               # Center Stove State Badge
               - obj:
                   id: badge_state
-                  x: 148
-                  y: 4
-                  width: 250
-                  height: 42
-                  radius: 21
+                  x: 156
+                  y: 8
+                  width: 252
+                  height: 44
+                  radius: 22
                   bg_color: 0x2E3440
                   border_color: 0xF59E0B
                   border_width: 1
@@ -465,11 +473,11 @@ lvgl:
               # Power Button (Tap triggers Power Modal)
               - button:
                   id: btn_header_power
-                  x: 412
-                  y: 4
-                  width: 52
-                  height: 42
-                  radius: 21
+                  x: 418
+                  y: 8
+                  width: 46
+                  height: 44
+                  radius: 22
                   bg_color: 0x242A36
                   border_color: 0x10B981
                   border_width: 2
@@ -477,7 +485,7 @@ lvgl:
                     - label:
                         id: lbl_header_power_icon
                         align: CENTER
-                        text: "⏻"
+                        text: "IO"
                         text_font: font_medium
                         text_color: 0x10B981
                   on_click:
@@ -508,21 +516,41 @@ lvgl:
             height: 420
             position: TOP
             size: 44
+            tab_style:
+              bg_color: 0x14171E
+              border_width: 0
+              pad_all: 0
+            items:
+              bg_color: 0x1E222B
+              text_color: 0x9AA0A6
+              border_width: 0
+              radius: 0
+              checked:
+                bg_color: 0x242A36
+                text_color: 0xF59E0B
+                border_color: 0xF59E0B
+                border_width: 3
+                border_side: BOTTOM
+            content_style:
+              bg_color: 0x1A1D24
+              border_width: 0
+              pad_all: 0
             tabs:
               # ----------------------------------------------------------------
               # TAB 1: FIX / FIXED POWER MODE
               # ----------------------------------------------------------------
               - id: tab_fix
                 name: "Fix"
+                pad_all: 0
                 widgets:
                   # Mode Badge Button (Option B: Tap to switch if inactive)
                   - button:
                       id: btn_mode_badge_fix
                       x: 16
-                      y: 8
+                      y: 12
                       width: 448
-                      height: 32
-                      radius: 16
+                      height: 34
+                      radius: 17
                       bg_color: 0x064E3B
                       border_color: 0x10B981
                       border_width: 1
@@ -530,7 +558,7 @@ lvgl:
                         - label:
                             id: lbl_mode_badge_fix
                             align: CENTER
-                            text: "✓ Festleistung aktiv"
+                            text: "Festleistung aktiv"
                             text_font: font_small
                             text_color: 0x10B981
                       on_click:
@@ -547,25 +575,25 @@ lvgl:
                   # Section 1: Brennstufe (Power Level 1-5)
                   - label:
                       x: 16
-                      y: 46
+                      y: 54
                       text: "Brennstufe"
                       styles: style_text_medium
 
                   - obj:
                       x: 16
-                      y: 72
+                      y: 80
                       width: 448
                       height: 110
                       bg_opa: TRANSP
                       border_width: 0
                       pad_all: 0
                       widgets:
-                        # 5 ascending stepped bars
+                        # 5 ascending stepped bars (0 to 448 symmetric)
                         - button:
                             id: bar_p1
                             x: 0
                             y: 70
-                            width: 82
+                            width: 83
                             height: 40
                             radius: 8
                             checkable: true
@@ -584,9 +612,9 @@ lvgl:
 
                         - button:
                             id: bar_p2
-                            x: 90
+                            x: 91
                             y: 55
-                            width: 82
+                            width: 83
                             height: 55
                             radius: 8
                             checkable: true
@@ -605,9 +633,9 @@ lvgl:
 
                         - button:
                             id: bar_p3
-                            x: 180
+                            x: 182
                             y: 40
-                            width: 82
+                            width: 84
                             height: 70
                             radius: 8
                             checkable: true
@@ -626,9 +654,9 @@ lvgl:
 
                         - button:
                             id: bar_p4
-                            x: 270
+                            x: 274
                             y: 25
-                            width: 82
+                            width: 83
                             height: 85
                             radius: 8
                             checkable: true
@@ -647,9 +675,9 @@ lvgl:
 
                         - button:
                             id: bar_p5
-                            x: 360
+                            x: 365
                             y: 10
-                            width: 82
+                            width: 83
                             height: 100
                             radius: 8
                             checkable: true
@@ -669,13 +697,13 @@ lvgl:
                   # Section 2: Lüfterstufe (Fan Speed OFF, 1..5, AUTO)
                   - label:
                       x: 16
-                      y: 190
+                      y: 200
                       text: "Lüfterstufe"
                       styles: style_text_medium
 
                   - obj:
                       x: 16
-                      y: 216
+                      y: 226
                       width: 448
                       height: 110
                       bg_opa: TRANSP
@@ -812,7 +840,7 @@ lvgl:
                             id: bar_f_auto
                             x: 384
                             y: 0
-                            width: 62
+                            width: 64
                             height: 110
                             radius: 6
                             checkable: true
@@ -834,15 +862,16 @@ lvgl:
               # ----------------------------------------------------------------
               - id: tab_thermo
                 name: "Thermostat"
+                pad_all: 0
                 widgets:
                   # Mode Badge Button (Option B: Tap to switch if inactive)
                   - button:
                       id: btn_mode_badge_thermo
                       x: 16
-                      y: 8
+                      y: 12
                       width: 448
-                      height: 32
-                      radius: 16
+                      height: 34
+                      radius: 17
                       bg_color: 0x1F2430
                       border_color: 0x4B5563
                       border_width: 1
@@ -850,7 +879,7 @@ lvgl:
                         - label:
                             id: lbl_mode_badge_thermo
                             align: CENTER
-                            text: "○ Thermostat inaktiv — Tippen zum Aktivieren"
+                            text: "Thermostat (inaktiv) — Tippen zum Aktivieren"
                             text_font: font_small
                             text_color: 0x9CA3AF
                       on_click:
@@ -867,7 +896,7 @@ lvgl:
                   # Decrement Button [-]
                   - button:
                       id: btn_temp_down
-                      x: 25
+                      x: 24
                       y: 110
                       width: 64
                       height: 64
@@ -917,7 +946,7 @@ lvgl:
                   # Increment Button [+]
                   - button:
                       id: btn_temp_up
-                      x: 391
+                      x: 392
                       y: 110
                       width: 64
                       height: 64
@@ -938,6 +967,7 @@ lvgl:
               # ----------------------------------------------------------------
               - id: tab_diag
                 name: "Diagnose"
+                pad_all: 0
                 widgets:
                   # Card 1: Rauchgasgebläse
                   - obj:
@@ -985,9 +1015,9 @@ lvgl:
 
                   # WLAN Footer
                   - obj:
-                      x: 90
+                      x: 80
                       y: 280
-                      width: 300
+                      width: 320
                       height: 38
                       radius: 19
                       bg_color: 0x1E222B
