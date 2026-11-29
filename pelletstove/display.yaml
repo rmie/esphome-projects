@@ -2,17 +2,11 @@
 # MCZ Maestro Pellet Stove — Touch Remote Display (480x480 LVGL)
 # Hardware: Guition ESP32-S3-4848S040 (ST7701S RGB + GT911 touch)
 # ==============================================================================
-
-substitutions:
-  device_name: "display-livingroom"
-  friendly_name: "MCZ Remote Display"
-
 packages:
   management: !include ../common/all.yaml
-  bt_proxy: !include ../common/bt_proxy.yaml
 
 esphome:
-  name: "${device_name}"
+  name: "${main_name}"
   friendly_name: "${friendly_name}"
   on_boot:
     - priority: 800
