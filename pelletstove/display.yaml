@@ -412,7 +412,7 @@ script:
 lvgl:
   theme:
     dark_mode: true
-  bg_color: 0x1A1D24
+  bg_color: 0x1F2430
 
   style_definitions:
     - id: style_text_small
@@ -429,7 +429,7 @@ lvgl:
 
   pages:
     - id: page_main
-      bg_color: 0x1A1D24
+      bg_color: 0x1F2430
       bg_opa: COVER
       widgets:
         # ======================================================================
@@ -869,7 +869,7 @@ lvgl:
                   min_value: 100
                   max_value: 300
                   arc_width: 16
-                  arc_color: 0x1A1D24
+                  arc_color: 0x242B36
                   start_angle: 135
                   end_angle: 45
                   adjustable: false
@@ -905,7 +905,7 @@ lvgl:
                   min_value: 100
                   max_value: 300
                   arc_width: 14
-                  arc_color: 0x1A1D24
+                  arc_color: 0x242B36
                   start_angle: 135
                   end_angle: 45
                   adjustable: false
@@ -915,7 +915,7 @@ lvgl:
                     pad_all: 3
                   indicator:
                     arc_width: 14
-                    arc_color: 0x1A1D24
+                    arc_color: 0x242B36
 
               # Increment Button [+]
               - button:

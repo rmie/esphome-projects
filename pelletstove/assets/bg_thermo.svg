@@ -8,13 +8,12 @@
   <rect x="16" y="8" width="130" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
   <rect x="418" y="8" width="46" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
 
-  <!-- Segmented tab strip (labels are LVGL widgets — resvg on the build host has no fonts) -->
-  <rect x="0" y="62" width="480" height="38" fill="#1B212C"/>
-  <rect x="160" y="62" width="160" height="38" fill="#2C3542"/>
-  <rect x="0" y="62" width="480" height="1" fill="#3E4757"/>
-  <rect x="0" y="99" width="480" height="1" fill="#3E4757"/>
-  <rect x="160" y="62" width="1" height="38" fill="#3E4757"/>
-  <rect x="320" y="62" width="1" height="38" fill="#3E4757"/>
+  <!-- Tab band (darker parent container; inactive tabs are bare LVGL labels) -->
+  <rect x="0" y="60" width="480" height="40" fill="#1B212C"/>
+
+  <!-- Content panel merged with active folder tab — one stroked shape.
+       Tab labels are LVGL widgets (resvg on the build host has no fonts) -->
+  <path d="M 8,460 L 8,100 L 168,100 L 168,74 Q 168,64 178,64 L 302,64 Q 312,64 312,74 L 312,100 L 472,100 L 472,460 Q 472,472 460,472 L 20,472 Q 8,472 8,460 Z" fill="#242B36" stroke="#3E4757" stroke-width="1"/>
 
   <!-- Mode badge pill (label is dynamic LVGL) -->
   <rect x="16" y="116" width="448" height="34" rx="17" fill="#262D3A" stroke="#475060" stroke-width="1"/>
@@ -24,7 +23,7 @@
   <circle cx="424" cy="254" r="32" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
 
   <!-- Thermostat arc track (indicator + labels are dynamic LVGL) -->
-  <path d="M 160.8 355.2 A 112 112 0 1 1 319.2 355.2" fill="none" stroke="#2C333F" stroke-width="16" stroke-linecap="round"/>
+  <path d="M 160.8 355.2 A 112 112 0 1 1 319.2 355.2" fill="none" stroke="#242B36" stroke-width="16" stroke-linecap="round"/>
 
   <!-- Eco mode pill (label is dynamic LVGL) -->
   <rect x="130" y="404" width="220" height="36" rx="18" fill="#262D3A" stroke="#475060" stroke-width="1"/>

@@ -8,13 +8,12 @@
   <rect x="16" y="8" width="130" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
   <rect x="418" y="8" width="46" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
 
-  <!-- Segmented tab strip (labels are LVGL widgets — resvg on the build host has no fonts) -->
-  <rect x="0" y="62" width="480" height="38" fill="#1B212C"/>
-  <rect x="0" y="62" width="160" height="38" fill="#2C3542"/>
-  <rect x="0" y="62" width="480" height="1" fill="#3E4757"/>
-  <rect x="0" y="99" width="480" height="1" fill="#3E4757"/>
-  <rect x="160" y="62" width="1" height="38" fill="#3E4757"/>
-  <rect x="320" y="62" width="1" height="38" fill="#3E4757"/>
+  <!-- Tab band (darker parent container; inactive tabs are bare LVGL labels) -->
+  <rect x="0" y="60" width="480" height="40" fill="#1B212C"/>
+
+  <!-- Content panel merged with active folder tab — one stroked shape.
+       Tab labels are LVGL widgets (resvg on the build host has no fonts) -->
+  <path d="M 8,460 L 8,74 Q 8,64 18,64 L 142,64 Q 152,64 152,74 L 152,100 L 472,100 L 472,460 Q 472,472 460,472 L 20,472 Q 8,472 8,460 Z" fill="#242B36" stroke="#3E4757" stroke-width="1"/>
 
   <!-- Mode badge pill (label is dynamic LVGL) -->
   <rect x="16" y="116" width="448" height="34" rx="17" fill="#262D3A" stroke="#475060" stroke-width="1"/>
