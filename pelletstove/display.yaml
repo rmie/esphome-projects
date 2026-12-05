@@ -1031,7 +1031,41 @@ lvgl:
         # ======================================================================
         # LAYER 3: Shared header widgets (always visible, above tab content)
         # ======================================================================
-        # Fuel / Hours Remaining (tap triggers Refill Modal)
+        # Fuel level bar (visual only — sibling, NOT a child of the button,
+        # because lv_bar intercepts touches inside a button)
+        - bar:
+            id: bar_fuel_level
+            x: 16
+            y: 8
+            width: 128
+            height: 42
+            radius: 21
+            min_value: 0
+            max_value: 100
+            value: 50
+            bg_opa: TRANSP
+            indicator:
+              bg_color: 0x059669
+              radius: 21
+
+        # Hours-remaining label centered in the pill area
+        - obj:
+            x: 16
+            y: 8
+            width: 130
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_header_hours
+                  align: CENTER
+                  text: "--:--"
+                  styles: style_text_medium
+
+        # Fuel / Hours Remaining (tap triggers Refill Modal).
+        # Empty transparent button on top = full-size hit target.
         - button:
             id: btn_header_fuel
             x: 16
@@ -1042,31 +1076,9 @@ lvgl:
             bg_opa: TRANSP
             border_width: 0
             pad_all: 0
-            widgets:
-              - bar:
-                  id: bar_fuel_level
-                  x: 0
-                  y: 0
-                  width: 128
-                  height: 42
-                  radius: 21
-                  min_value: 0
-                  max_value: 100
-                  value: 50
-                  bg_opa: TRANSP
-                  indicator:
-                    bg_color: 0x059669
-                    radius: 21
-              - label:
-                  id: lbl_header_hours
-                  align: CENTER
-                  text: "--:--"
-                  styles: style_text_medium
             on_click:
               then:
-                - lambda: |-
-                    lv_obj_set_hidden(id(modal_refill), false);
-                    lv_label_set_text(id(lbl_header_state), "REFILL TAP");
+                - lambda: 'lv_obj_set_hidden(id(modal_refill), false);'
 
         # Center Stove State Label (borderless — not a button)
         - obj:
