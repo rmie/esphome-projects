@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">
-  <!-- Background -->
-  <rect width="480" height="480" fill="#1A1D24"/>
+  <!-- Background (mockup slate palette) -->
+  <rect width="480" height="480" fill="#1F2430"/>
 
   <!-- Header bar -->
-  <rect x="0" y="0" width="480" height="60" fill="#10131A"/>
+  <rect x="0" y="0" width="480" height="60" fill="#171C26"/>
   <rect x="0" y="59" width="480" height="1" fill="#000000" opacity="0.45"/>
-  <rect x="16" y="8" width="130" height="44" rx="22" fill="#242A36" stroke="#454F61" stroke-width="1"/>
-  <rect x="418" y="8" width="46" height="44" rx="22" fill="#242A36" stroke="#454F61" stroke-width="1"/>
+  <rect x="16" y="8" width="130" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
+  <rect x="418" y="8" width="46" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
 
   <!-- Raised tab pills (labels are LVGL widgets — resvg on the build host has no fonts) -->
   <rect x="20" y="70" width="120" height="32" rx="16" fill="#000000" opacity="0.28"/>
@@ -15,20 +15,20 @@
   <rect x="20" y="69" width="120" height="32" rx="16" fill="#000000" opacity="0.15"/>
   <rect x="180" y="69" width="120" height="32" rx="16" fill="#000000" opacity="0.15"/>
   <rect x="340" y="69" width="120" height="32" rx="16" fill="#000000" opacity="0.15"/>
-  <rect x="20" y="66" width="120" height="32" rx="16" fill="#202734" stroke="#39424F" stroke-width="1"/>
-  <rect x="180" y="66" width="120" height="32" rx="16" fill="#2C3542" stroke="#55617A" stroke-width="1"/>
-  <rect x="340" y="66" width="120" height="32" rx="16" fill="#202734" stroke="#39424F" stroke-width="1"/>
+  <rect x="20" y="66" width="120" height="32" rx="16" fill="#282F3D" stroke="#3E4757" stroke-width="1"/>
+  <rect x="180" y="66" width="120" height="32" rx="16" fill="#353E4E" stroke="#5A6478" stroke-width="1"/>
+  <rect x="340" y="66" width="120" height="32" rx="16" fill="#282F3D" stroke="#3E4757" stroke-width="1"/>
 
   <!-- Mode badge pill (label is dynamic LVGL) -->
-  <rect x="16" y="116" width="448" height="34" rx="17" fill="#1F2430" stroke="#454F61" stroke-width="1"/>
+  <rect x="16" y="116" width="448" height="34" rx="17" fill="#262D3A" stroke="#475060" stroke-width="1"/>
 
   <!-- +/- buttons -->
-  <circle cx="56" cy="254" r="32" fill="#2E3440" stroke="#3E4859" stroke-width="1"/>
-  <circle cx="424" cy="254" r="32" fill="#2E3440" stroke="#3E4859" stroke-width="1"/>
+  <circle cx="56" cy="254" r="32" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
+  <circle cx="424" cy="254" r="32" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
 
   <!-- Thermostat arc track (indicator + labels are dynamic LVGL) -->
-  <path d="M 160.8 355.2 A 112 112 0 1 1 319.2 355.2" fill="none" stroke="#2E3440" stroke-width="16" stroke-linecap="round"/>
+  <path d="M 160.8 355.2 A 112 112 0 1 1 319.2 355.2" fill="none" stroke="#2C333F" stroke-width="16" stroke-linecap="round"/>
 
   <!-- Eco mode pill (label is dynamic LVGL) -->
-  <rect x="130" y="404" width="220" height="36" rx="18" fill="#222630" stroke="#454F61" stroke-width="1"/>
+  <rect x="130" y="404" width="220" height="36" rx="18" fill="#262D3A" stroke="#475060" stroke-width="1"/>
 </svg>
