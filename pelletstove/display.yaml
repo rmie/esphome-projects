@@ -505,6 +505,13 @@ lvgl:
                             lv_obj_set_hidden(id(modal_mode), false);
                           }
 
+              # Section titles (text is LVGL — resvg has no fonts on the build host)
+              - label:
+                  x: 16
+                  y: 158
+                  text: "Brennstufe"
+                  styles: style_text_medium
+
               # Brennstufe (power level 1-5) — stepped bars, checked = amber fill
               - button:
                   id: bar_p1
@@ -620,6 +627,12 @@ lvgl:
                           data:
                             entity_id: number.eg_mcz_pellet_stove_power_level
                             value: "5"
+
+              - label:
+                  x: 16
+                  y: 304
+                  text: "Lüfterstufe"
+                  styles: style_text_medium
 
               # Lüfterstufe (fan speed OFF, 1..5, AUTO)
               - button:
@@ -962,6 +975,12 @@ lvgl:
             pad_all: 0
             hidden: true
             widgets:
+              # Card titles (frames are in the SVG, values below are dynamic)
+              - label: { x: 24,  y: 124, text: "Rauchgasgebläse", styles: style_text_small }
+              - label: { x: 256, y: 124, text: "Rauchgastemp.", styles: style_text_small }
+              - label: { x: 24,  y: 256, text: "Förderschnecke", styles: style_text_small }
+              - label: { x: 256, y: 256, text: "Pelletvorrat", styles: style_text_small }
+
               # Card values (titles & card frames are in the SVG)
               - label:
                   id: lbl_diag_fume_fan
@@ -1098,8 +1117,57 @@ lvgl:
                     lv_obj_set_hidden(id(modal_power), false);
 
         # ======================================================================
-        # LAYER 4: Invisible tab hit-areas (labels/artwork live in the SVGs)
+        # LAYER 4: Tab labels + invisible tab hit-areas
+        # (tab bar artwork lives in the SVGs; label colors are updated on switch)
         # ======================================================================
+        - obj:
+            x: 0
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_tab_fix
+                  align: CENTER
+                  text: "Fix"
+                  text_font: font_medium
+                  text_color: 0xF59E0B
+
+        - obj:
+            x: 160
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_tab_thermo
+                  align: CENTER
+                  text: "Thermostat"
+                  text_font: font_medium
+                  text_color: 0x9AA0A6
+
+        - obj:
+            x: 320
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_tab_diag
+                  align: CENTER
+                  text: "Diagnose"
+                  text_font: font_medium
+                  text_color: 0x9AA0A6
+
         - button:
             id: tab_btn_fix
             x: 0
@@ -1116,6 +1184,10 @@ lvgl:
                 - lvgl.widget.hide: grp_diag
                 - lvgl.widget.show: w_bg_fix
                 - lvgl.widget.show: grp_fix
+                - lambda: |-
+                    lv_obj_set_style_text_color(id(lbl_tab_fix), lv_color_hex(0xF59E0B), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_thermo), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_diag), lv_color_hex(0x9AA0A6), 0);
 
         - button:
             id: tab_btn_thermo
@@ -1133,6 +1205,10 @@ lvgl:
                 - lvgl.widget.hide: grp_diag
                 - lvgl.widget.show: w_bg_thermo
                 - lvgl.widget.show: grp_thermo
+                - lambda: |-
+                    lv_obj_set_style_text_color(id(lbl_tab_fix), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_thermo), lv_color_hex(0xF59E0B), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_diag), lv_color_hex(0x9AA0A6), 0);
 
         - button:
             id: tab_btn_diag
@@ -1150,6 +1226,10 @@ lvgl:
                 - lvgl.widget.hide: grp_thermo
                 - lvgl.widget.show: w_bg_diag
                 - lvgl.widget.show: grp_diag
+                - lambda: |-
+                    lv_obj_set_style_text_color(id(lbl_tab_fix), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_thermo), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_diag), lv_color_hex(0xF59E0B), 0);
 
         # ======================================================================
         # LAYER 5: Modal dialogs (SVG card + dynamic labels/buttons)
