@@ -1064,7 +1064,9 @@ lvgl:
                   styles: style_text_medium
             on_click:
               then:
-                - lvgl.widget.show: modal_refill
+                - lambda: |-
+                    lv_obj_set_hidden(id(modal_refill), false);
+                    lv_label_set_text(id(lbl_header_state), "REFILL TAP");
 
         # Center Stove State Label (borderless — not a button)
         - obj:
