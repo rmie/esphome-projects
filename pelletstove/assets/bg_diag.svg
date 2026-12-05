@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">
+  <!-- Background -->
+  <rect width="480" height="480" fill="#1A1D24"/>
+
+  <!-- Header bar -->
+  <rect x="0" y="0" width="480" height="60" fill="#14171E"/>
+  <rect x="16" y="8" width="130" height="44" rx="22" fill="#242A36" stroke="#4B5563" stroke-width="1"/>
+  <rect x="418" y="8" width="46" height="44" rx="22" fill="#242A36" stroke="#4B5563" stroke-width="1"/>
+
+  <!-- Tab bar -->
+  <rect x="0" y="60" width="480" height="44" fill="#14171E"/>
+  <text x="80" y="89" font-family="sans-serif" font-size="20" fill="#9AA0A6" text-anchor="middle">Fix</text>
+  <text x="240" y="89" font-family="sans-serif" font-size="20" fill="#9AA0A6" text-anchor="middle">Thermostat</text>
+  <text x="400" y="89" font-family="sans-serif" font-size="20" font-weight="bold" fill="#F59E0B" text-anchor="middle">Diagnose</text>
+  <rect x="333" y="101" width="134" height="3" fill="#F59E0B"/>
+
+  <!-- Diagnostic cards (value labels are dynamic LVGL) -->
+  <rect x="16"  y="116" width="216" height="120" rx="12" fill="#222630" stroke="#2E3440" stroke-width="1"/>
+  <rect x="248" y="116" width="216" height="120" rx="12" fill="#222630" stroke="#2E3440" stroke-width="1"/>
+  <rect x="16"  y="248" width="216" height="120" rx="12" fill="#222630" stroke="#2E3440" stroke-width="1"/>
+  <rect x="248" y="248" width="216" height="120" rx="12" fill="#222630" stroke="#2E3440" stroke-width="1"/>
+
+  <text x="24"  y="133" font-family="sans-serif" font-size="16" fill="#9AA0A6">Rauchgasgebläse</text>
+  <text x="256" y="133" font-family="sans-serif" font-size="16" fill="#9AA0A6">Rauchgastemp.</text>
+  <text x="24"  y="265" font-family="sans-serif" font-size="16" fill="#9AA0A6">Förderschnecke</text>
+  <text x="256" y="265" font-family="sans-serif" font-size="16" fill="#9AA0A6">Pelletvorrat</text>
+
+  <!-- WLAN status pill (label is dynamic LVGL) -->
+  <rect x="80" y="384" width="320" height="38" rx="19" fill="#1E222B" stroke="#2E3440" stroke-width="1"/>
+</svg>
