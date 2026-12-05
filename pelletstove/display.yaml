@@ -188,7 +188,9 @@ sensor:
       then:
         - lvgl.label.update:
             id: lbl_header_hours
-            text: !lambda 'return str_sprintf("%.1f h", x);'
+            text: !lambda |-
+              int mins = (int)(x * 60.0f / 15.0f + 0.5f) * 15;
+              return str_sprintf("%d:%02d", mins / 60, mins % 60);
 
   - platform: homeassistant
     id: ha_power_level
@@ -1058,7 +1060,7 @@ lvgl:
               - label:
                   id: lbl_header_hours
                   align: CENTER
-                  text: "--.- h"
+                  text: "--:--"
                   styles: style_text_medium
             on_click:
               then:
