@@ -13,13 +13,16 @@ esphome:
       then:
         - light.turn_on: display_backlight
         - lambda: |-
-            // Ensure tabs have zero default padding and dark background
+            // Ensure tabs have zero default padding and dark opaque background
             lv_obj_set_style_pad_all(id(tab_fix), 0, 0);
             lv_obj_set_style_bg_color(id(tab_fix), lv_color_hex(0x1A1D24), 0);
+            lv_obj_set_style_bg_opa(id(tab_fix), LV_OPA_COVER, 0);
             lv_obj_set_style_pad_all(id(tab_thermo), 0, 0);
             lv_obj_set_style_bg_color(id(tab_thermo), lv_color_hex(0x1A1D24), 0);
+            lv_obj_set_style_bg_opa(id(tab_thermo), LV_OPA_COVER, 0);
             lv_obj_set_style_pad_all(id(tab_diag), 0, 0);
             lv_obj_set_style_bg_color(id(tab_diag), lv_color_hex(0x1A1D24), 0);
+            lv_obj_set_style_bg_opa(id(tab_diag), LV_OPA_COVER, 0);
   on_shutdown:
     - priority: 800
       then:
@@ -110,28 +113,40 @@ light:
     default_transition_length: 1s
 
 # ------------------------------------------------------------------------------
-# Fonts
+# Fonts (Explicitly include German umlauts & UI symbols)
 # ------------------------------------------------------------------------------
 font:
   - file: "gfonts://Roboto"
     id: font_small
     size: 16
     bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
 
   - file: "gfonts://Roboto"
     id: font_medium
     size: 20
     bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
 
   - file: "gfonts://Roboto"
     id: font_large
     size: 32
     bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
 
   - file: "gfonts://Roboto"
     id: font_huge
     size: 48
     bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
 
 # ------------------------------------------------------------------------------
 # Global Variables
@@ -228,9 +243,9 @@ sensor:
             value: !lambda 'return (int) x;'
             indicator:
               bg_color: !lambda |-
-                if (x <= 20) return lv_color_hex(0xEF4444);
-                else if (x <= 40) return lv_color_hex(0xF59E0B);
-                else return lv_color_hex(0x10B981);
+                if (x <= 20) return lv_color_hex(0xB91C1C);
+                else if (x <= 40) return lv_color_hex(0xB45309);
+                else return lv_color_hex(0x059669);
 
   - platform: homeassistant
     id: ha_remaining_weight
@@ -255,16 +270,12 @@ text_sensor:
         - lambda: |-
             std::string s = x;
             if (s.find("Alarm") != std::string::npos || s.find("Fehler") != std::string::npos) {
-              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0xEF4444), 0);
               lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xEF4444), 0);
             } else if (s.find("Kühl") != std::string::npos || s.find("Cool") != std::string::npos) {
-              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0x06B6D4), 0);
               lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x06B6D4), 0);
             } else if (s.find("Aus") != std::string::npos || s.find("Off") != std::string::npos) {
-              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0x4B5563), 0);
               lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x9CA3AF), 0);
             } else {
-              lv_obj_set_style_border_color(id(badge_state), lv_color_hex(0xF59E0B), 0);
               lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xF59E0B), 0);
             }
 
@@ -298,6 +309,22 @@ binary_sensor:
             }
 
   - platform: homeassistant
+    id: ha_eco_mode
+    entity_id: switch.eg_mcz_pellet_stove_eco_mode
+    on_state:
+      then:
+        - lambda: |-
+            if (x) {
+              lv_label_set_text(id(lbl_thermo_eco), "Eco-Modus: Ein");
+              lv_obj_set_style_border_color(id(btn_thermo_eco), lv_color_hex(0x10B981), 0);
+              lv_obj_set_style_text_color(id(lbl_thermo_eco), lv_color_hex(0x10B981), 0);
+            } else {
+              lv_label_set_text(id(lbl_thermo_eco), "Eco-Modus: Aus");
+              lv_obj_set_style_border_color(id(btn_thermo_eco), lv_color_hex(0x4B5563), 0);
+              lv_obj_set_style_text_color(id(lbl_thermo_eco), lv_color_hex(0x9CA3AF), 0);
+            }
+
+  - platform: homeassistant
     id: ha_stove_connected
     entity_id: binary_sensor.eg_mcz_pellet_stove_stove_connected
     on_state:
@@ -317,7 +344,7 @@ script:
           bool is_thermo = (mode == "Automatic" || mode == "thermostat" || mode == "auto");
 
           if (!is_thermo) {
-            lv_label_set_text(id(lbl_mode_badge_fix), "Festleistung aktiv");
+            lv_label_set_text(id(lbl_mode_badge_fix), "• Festleistung aktiv");
             lv_obj_set_style_bg_color(id(btn_mode_badge_fix), lv_color_hex(0x064E3B), 0);
             lv_obj_set_style_border_color(id(btn_mode_badge_fix), lv_color_hex(0x10B981), 0);
             lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x10B981), 0);
@@ -332,7 +359,7 @@ script:
             lv_obj_set_style_border_color(id(btn_mode_badge_fix), lv_color_hex(0x4B5563), 0);
             lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x9CA3AF), 0);
 
-            lv_label_set_text(id(lbl_mode_badge_thermo), "Thermostat aktiv");
+            lv_label_set_text(id(lbl_mode_badge_thermo), "• Thermostat aktiv");
             lv_obj_set_style_bg_color(id(btn_mode_badge_thermo), lv_color_hex(0x064E3B), 0);
             lv_obj_set_style_border_color(id(btn_mode_badge_thermo), lv_color_hex(0x10B981), 0);
             lv_obj_set_style_text_color(id(lbl_mode_badge_thermo), lv_color_hex(0x10B981), 0);
@@ -367,6 +394,8 @@ script:
 # LVGL UI Specification
 # ------------------------------------------------------------------------------
 lvgl:
+  theme:
+    dark_mode: true
   bg_color: 0x1A1D24
 
   style_definitions:
@@ -395,6 +424,8 @@ lvgl:
 
   pages:
     - id: page_main
+      bg_color: 0x1A1D24
+      bg_opa: COVER
       widgets:
         # ======================================================================
         # TOP PERSISTENT HEADER BAR (Height: 60px)
@@ -406,6 +437,7 @@ lvgl:
             width: 480
             height: 60
             bg_color: 0x14171E
+            bg_opa: COVER
             border_width: 0
             radius: 0
             pad_all: 0
@@ -419,7 +451,7 @@ lvgl:
                   height: 44
                   radius: 22
                   bg_color: 0x242A36
-                  border_color: 0x10B981
+                  border_color: 0x4B5563
                   border_width: 1
                   pad_all: 0
                   widgets:
@@ -427,16 +459,16 @@ lvgl:
                         id: bar_fuel_level
                         x: 0
                         y: 0
-                        width: 130
-                        height: 44
-                        radius: 22
+                        width: 128
+                        height: 42
+                        radius: 21
                         min_value: 0
                         max_value: 100
                         value: 50
                         bg_color: 0x242A36
                         indicator:
-                          bg_color: 0x10B981
-                          radius: 22
+                          bg_color: 0x059669
+                          radius: 21
                     - label:
                         id: lbl_header_hours
                         align: CENTER
@@ -446,23 +478,23 @@ lvgl:
                     then:
                       - lvgl.widget.show: modal_refill
 
-              # Center Stove State Badge
+              # Center Stove State Label (Borderless — not a button)
               - obj:
                   id: badge_state
                   x: 156
                   y: 8
                   width: 252
                   height: 44
-                  radius: 22
-                  bg_color: 0x2E3440
-                  border_color: 0xF59E0B
-                  border_width: 1
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
                   widgets:
                     - label:
                         id: lbl_header_state
                         align: CENTER
                         text: "Lade..."
-                        styles: style_text_medium
+                        text_font: font_medium
+                        text_color: 0xF59E0B
 
               # Power Button (Tap triggers Power Modal)
               - button:
@@ -479,8 +511,8 @@ lvgl:
                     - label:
                         id: lbl_header_power_icon
                         align: CENTER
-                        text: "IO"
-                        text_font: font_medium
+                        text: "\uF011"
+                        text_font: montserrat_20
                         text_color: 0x10B981
                   on_click:
                     then:
@@ -510,12 +542,31 @@ lvgl:
             height: 420
             position: TOP
             size: 44
+            bg_color: 0x1A1D24
+            bg_opa: COVER
+            border_width: 0
             tab_style:
               bg_color: 0x14171E
+              bg_opa: COVER
               border_width: 0
               pad_all: 0
+              items:
+                bg_color: 0x14171E
+                bg_opa: COVER
+                text_color: 0x9AA0A6
+                text_font: font_medium
+                border_width: 0
+                radius: 0
+                checked:
+                  bg_color: 0x1E222B
+                  bg_opa: COVER
+                  text_color: 0xF59E0B
+                  border_color: 0xF59E0B
+                  border_width: 3
+                  border_side: BOTTOM
             content_style:
               bg_color: 0x1A1D24
+              bg_opa: COVER
               border_width: 0
               pad_all: 0
             tabs:
@@ -525,6 +576,8 @@ lvgl:
               - id: tab_fix
                 name: "Fix"
                 pad_all: 0
+                bg_color: 0x1A1D24
+                bg_opa: COVER
                 widgets:
                   # Mode Badge Button (Option B: Tap to switch if inactive)
                   - button:
@@ -541,7 +594,7 @@ lvgl:
                         - label:
                             id: lbl_mode_badge_fix
                             align: CENTER
-                            text: "Festleistung aktiv"
+                            text: "• Festleistung aktiv"
                             text_font: font_small
                             text_color: 0x10B981
                       on_click:
@@ -580,7 +633,7 @@ lvgl:
                             height: 40
                             radius: 8
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0xD97706
                             widgets:
@@ -601,7 +654,7 @@ lvgl:
                             height: 55
                             radius: 8
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0xD97706
                             widgets:
@@ -622,7 +675,7 @@ lvgl:
                             height: 70
                             radius: 8
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0xD97706
                             widgets:
@@ -643,7 +696,7 @@ lvgl:
                             height: 85
                             radius: 8
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0xD97706
                             widgets:
@@ -664,7 +717,7 @@ lvgl:
                             height: 100
                             radius: 8
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0xD97706
                             widgets:
@@ -701,7 +754,7 @@ lvgl:
                             height: 50
                             radius: 6
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0x06B6D4
                             widgets:
@@ -722,7 +775,7 @@ lvgl:
                             height: 60
                             radius: 6
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0x06B6D4
                             widgets:
@@ -743,7 +796,7 @@ lvgl:
                             height: 70
                             radius: 6
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0x06B6D4
                             widgets:
@@ -764,7 +817,7 @@ lvgl:
                             height: 80
                             radius: 6
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0x06B6D4
                             widgets:
@@ -785,7 +838,7 @@ lvgl:
                             height: 90
                             radius: 6
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0x06B6D4
                             widgets:
@@ -806,7 +859,7 @@ lvgl:
                             height: 100
                             radius: 6
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0x06B6D4
                             widgets:
@@ -827,7 +880,7 @@ lvgl:
                             height: 110
                             radius: 6
                             checkable: true
-                            bg_color: 0x242A36
+                            bg_color: 0x2E3440
                             checked:
                               bg_color: 0x06B6D4
                             widgets:
@@ -846,6 +899,8 @@ lvgl:
               - id: tab_thermo
                 name: "Thermostat"
                 pad_all: 0
+                bg_color: 0x1A1D24
+                bg_opa: COVER
                 widgets:
                   # Mode Badge Button (Option B: Tap to switch if inactive)
                   - button:
@@ -880,7 +935,7 @@ lvgl:
                   - button:
                       id: btn_temp_down
                       x: 24
-                      y: 110
+                      y: 118
                       width: 64
                       height: 64
                       radius: 32
@@ -899,7 +954,7 @@ lvgl:
                   - arc:
                       id: arc_thermo
                       x: 120
-                      y: 48
+                      y: 52
                       width: 240
                       height: 240
                       min_value: 100
@@ -908,6 +963,10 @@ lvgl:
                       arc_color: 0x2E3440
                       start_angle: 135
                       end_angle: 45
+                      adjustable: false
+                      knob:
+                        bg_color: 0xF59E0B
+                        pad_all: 2
                       indicator:
                         arc_width: 16
                         arc_color: 0xF59E0B
@@ -930,7 +989,7 @@ lvgl:
                   - button:
                       id: btn_temp_up
                       x: 392
-                      y: 110
+                      y: 118
                       width: 64
                       height: 64
                       radius: 32
@@ -945,12 +1004,39 @@ lvgl:
                                 entity_id: number.eg_mcz_pellet_stove_temperature_setpoint
                                 value: !lambda 'return str_sprintf("%.1f", id(ha_target_temp).state + 0.5);'
 
+                  # Eco Mode Toggle Pill
+                  - button:
+                      id: btn_thermo_eco
+                      x: 130
+                      y: 300
+                      width: 220
+                      height: 36
+                      radius: 18
+                      bg_color: 0x222630
+                      border_color: 0x4B5563
+                      border_width: 1
+                      widgets:
+                        - label:
+                            id: lbl_thermo_eco
+                            align: CENTER
+                            text: "Eco-Modus: Aus"
+                            text_font: font_small
+                            text_color: 0x9CA3AF
+                      on_click:
+                        then:
+                          - homeassistant.action:
+                              action: switch.toggle
+                              data:
+                                entity_id: switch.eg_mcz_pellet_stove_eco_mode
+
               # ----------------------------------------------------------------
               # TAB 3: DIAGNOSE (2x2 Cards Grid)
               # ----------------------------------------------------------------
               - id: tab_diag
                 name: "Diagnose"
                 pad_all: 0
+                bg_color: 0x1A1D24
+                bg_opa: COVER
                 widgets:
                   # Card 1: Rauchgasgebläse
                   - obj:
