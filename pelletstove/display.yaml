@@ -228,13 +228,6 @@ sensor:
         - lvgl.label.update:
             id: lbl_thermo_room
             text: !lambda 'return str_sprintf("Raum: %.1f °C", x);'
-        - lvgl.arc.update:
-            id: arc_thermo_dot
-            value: !lambda |-
-              int v = (int) (x * 10 + 0.5);
-              if (v < 100) v = 100;
-              if (v > 300) v = 300;
-              return v;
 
   - platform: homeassistant
     id: ha_fume_fan_rpm
@@ -895,31 +888,6 @@ lvgl:
                         y: 28
                         text: "Raum: --.- °C"
                         styles: style_text_small
-
-              # Current-temperature dot — invisible track/indicator, only the
-              # knob renders as a dot on the arc at the room temperature
-              - arc:
-                  id: arc_thermo_dot
-                  x: 120
-                  y: 156
-                  width: 240
-                  height: 240
-                  min_value: 100
-                  max_value: 300
-                  arc_width: 14
-                  arc_color: 0x242B36
-                  arc_opa: 0
-                  start_angle: 135
-                  end_angle: 45
-                  adjustable: false
-                  knob:
-                    bg_color: 0xFFFFFF
-                    border_width: 0
-                    pad_all: 3
-                  indicator:
-                    arc_width: 14
-                    arc_color: 0x242B36
-                    arc_opa: 0
 
               # Increment Button [+]
               - button:
