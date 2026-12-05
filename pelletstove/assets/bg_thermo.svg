@@ -3,24 +3,27 @@
   <rect width="480" height="480" fill="#1A1D24"/>
 
   <!-- Header bar -->
-  <rect x="0" y="0" width="480" height="60" fill="#14171E"/>
-  <rect x="16" y="8" width="130" height="44" rx="22" fill="#242A36" stroke="#4B5563" stroke-width="1"/>
-  <rect x="418" y="8" width="46" height="44" rx="22" fill="#242A36" stroke="#4B5563" stroke-width="1"/>
+  <rect x="0" y="0" width="480" height="60" fill="#10131A"/>
+  <rect x="0" y="59" width="480" height="1" fill="#000000" opacity="0.45"/>
+  <rect x="16" y="8" width="130" height="44" rx="22" fill="#242A36" stroke="#454F61" stroke-width="1"/>
+  <rect x="418" y="8" width="46" height="44" rx="22" fill="#242A36" stroke="#454F61" stroke-width="1"/>
 
-  <!-- Tab bar (tab labels are LVGL widgets — resvg on the build host has no fonts) -->
-  <rect x="0" y="60" width="480" height="44" fill="#14171E"/>
-  <rect x="173" y="101" width="134" height="3" fill="#F59E0B"/>
+  <!-- Raised tab bar (labels are LVGL widgets — resvg on the build host has no fonts) -->
+  <rect x="8" y="68" width="464" height="34" rx="17" fill="#000000" opacity="0.28"/>
+  <rect x="8" y="65" width="464" height="34" rx="17" fill="#000000" opacity="0.18"/>
+  <rect x="8" y="64" width="464" height="34" rx="17" fill="#232A37" stroke="#3A4453" stroke-width="1"/>
+  <rect x="215" y="92" width="50" height="4" rx="2" fill="#F59E0B"/>
 
   <!-- Mode badge pill (label is dynamic LVGL) -->
-  <rect x="16" y="116" width="448" height="34" rx="17" fill="#1F2430" stroke="#4B5563" stroke-width="1"/>
+  <rect x="16" y="116" width="448" height="34" rx="17" fill="#1F2430" stroke="#454F61" stroke-width="1"/>
 
   <!-- +/- buttons -->
-  <circle cx="56" cy="254" r="32" fill="#2E3440" stroke="#4B5563" stroke-width="1"/>
-  <circle cx="424" cy="254" r="32" fill="#2E3440" stroke="#4B5563" stroke-width="1"/>
+  <circle cx="56" cy="254" r="32" fill="#2E3440" stroke="#3E4859" stroke-width="1"/>
+  <circle cx="424" cy="254" r="32" fill="#2E3440" stroke="#3E4859" stroke-width="1"/>
 
   <!-- Thermostat arc track (indicator + labels are dynamic LVGL) -->
   <path d="M 160.8 355.2 A 112 112 0 1 1 319.2 355.2" fill="none" stroke="#2E3440" stroke-width="16" stroke-linecap="round"/>
 
   <!-- Eco mode pill (label is dynamic LVGL) -->
-  <rect x="130" y="404" width="220" height="36" rx="18" fill="#222630" stroke="#4B5563" stroke-width="1"/>
+  <rect x="130" y="404" width="220" height="36" rx="18" fill="#222630" stroke="#454F61" stroke-width="1"/>
 </svg>
