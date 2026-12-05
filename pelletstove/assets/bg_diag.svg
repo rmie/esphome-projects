@@ -8,16 +8,13 @@
   <rect x="16" y="8" width="130" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
   <rect x="418" y="8" width="46" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
 
-  <!-- Raised tab pills (labels are LVGL widgets — resvg on the build host has no fonts) -->
-  <rect x="20" y="70" width="120" height="32" rx="16" fill="#000000" opacity="0.28"/>
-  <rect x="180" y="70" width="120" height="32" rx="16" fill="#000000" opacity="0.28"/>
-  <rect x="340" y="70" width="120" height="32" rx="16" fill="#000000" opacity="0.28"/>
-  <rect x="20" y="69" width="120" height="32" rx="16" fill="#000000" opacity="0.15"/>
-  <rect x="180" y="69" width="120" height="32" rx="16" fill="#000000" opacity="0.15"/>
-  <rect x="340" y="69" width="120" height="32" rx="16" fill="#000000" opacity="0.15"/>
-  <rect x="20" y="66" width="120" height="32" rx="16" fill="#282F3D" stroke="#3E4757" stroke-width="1"/>
-  <rect x="180" y="66" width="120" height="32" rx="16" fill="#282F3D" stroke="#3E4757" stroke-width="1"/>
-  <rect x="340" y="66" width="120" height="32" rx="16" fill="#353E4E" stroke="#5A6478" stroke-width="1"/>
+  <!-- Segmented tab strip (labels are LVGL widgets — resvg on the build host has no fonts) -->
+  <rect x="0" y="62" width="480" height="38" fill="#1B212C"/>
+  <rect x="320" y="62" width="160" height="38" fill="#2C3542"/>
+  <rect x="0" y="62" width="480" height="1" fill="#3E4757"/>
+  <rect x="0" y="99" width="480" height="1" fill="#3E4757"/>
+  <rect x="160" y="62" width="1" height="38" fill="#3E4757"/>
+  <rect x="320" y="62" width="1" height="38" fill="#3E4757"/>
 
   <!-- Diagnostic cards: two-layer drop shadows, then elevated card faces
        (titles & values are LVGL widgets) -->
