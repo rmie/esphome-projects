@@ -22,9 +22,8 @@
   <circle cx="56" cy="254" r="32" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
   <circle cx="424" cy="254" r="32" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
 
-  <!-- Thermostat arc track (indicator + labels are dynamic LVGL) -->
-  <path d="M 160.8 355.2 A 112 112 0 1 1 319.2 355.2" fill="none" stroke="#333B4A" stroke-width="16" stroke-linecap="round"/>
-
+  <!-- Arc track is drawn by the LVGL arc widget itself (arc_color),
+       so track and indicator are guaranteed concentric -->
   <!-- Eco mode pill (label is dynamic LVGL) -->
   <rect x="130" y="404" width="220" height="36" rx="18" fill="#262D3A" stroke="#475060" stroke-width="1"/>
 </svg>
