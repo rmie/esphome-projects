@@ -27,7 +27,10 @@ from .maestro_client import MaestroClient
 
 _LOGGER = logging.getLogger(__name__)
 
-STORAGE_VERSION = 2
+# Keep envelope version at 1: HA Store raises on version mismatch without a
+# migrate func. Schema evolution is handled inside _load_stored_data by key
+# presence ("pellets_kg_in_hopper" marks schema v2 payloads).
+STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.storage"
 
 # Pellet mass-balance model. Rotations are converted to kg via a learned
