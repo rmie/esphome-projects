@@ -307,8 +307,6 @@ class MaestroCoordinator(DataUpdateCoordinator):
         state["Pellet_Rotations_Since_Refill"] = round(self.fed_rotations_since_refill)
         state["Pellet_Dry_Rotations_Since_Refill"] = round(self.dry_rotations_since_refill)
         state["Pellet_Last_Refill"] = self.last_refill
-        state["Pellet_Hopper_Capacity"] = self.hopper_capacity_kg
-        state["Pellet_Refill_Amount"] = self.refill_amount_kg
         state["Pellet_KG_Per_Rotation"] = self.kg_per_rotation * 1000.0  # g per rotation
         state["Pellet_Empty"] = self.pellet_empty
         state["Pellet_Empty_Detected_At"] = self.last_empty_detected_at
