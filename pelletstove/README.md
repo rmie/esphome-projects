@@ -97,7 +97,11 @@ If you run `git daemon` on your development PC (same loop as `esphome-local-dev`
 | `sensor.mcz_minutes_to_switch_off` | Countdown to auto-off |
 | `sensor.mcz_total_operating_hours` | Total run hours |
 | `sensor.mcz_total_pellets` | Lifetime pellets consumed (kg, total increasing) |
-| `sensor.mcz_total_pellet_energy` | Lifetime pellet energy (kWh @ 4.8 kWh/kg, total increasing — usable as energy-dashboard gas source) |
+| `sensor.mcz_total_pellet_energy` | Lifetime pellet energy (kWh @ 4.8 kWh/kg, total increasing) |
+| `sensor.mcz_total_pellet_gas_equivalent` | Pellet consumption as natural-gas-equivalent volume (m³, total increasing — add this as energy-dashboard gas source when your gas meter reports m³) |
+| `sensor.mcz_total_feeder_rotations` | Lifetime feeder rotations, incl. dry spin (total increasing) |
+| `sensor.mcz_pellet_delivering_rotations` | Lifetime pellet-delivering rotations excl. dry spin (disabled by default) |
+| `sensor.mcz_dry_spin_rotations_since_refill` | Rotations counted while hopper flagged empty (disabled by default) |
 | `sensor.mcz_pellet_hopper_level` | Estimated hopper fill level (%) |
 | `sensor.mcz_pellet_remaining_weight` | Estimated pellets left in hopper (kg) |
 | `sensor.mcz_pellet_burn_rate` | Current pellet consumption rate (kg/h) |
@@ -122,13 +126,15 @@ If you run `git daemon` on your development PC (same loop as `esphome-local-dev`
 | `number.mcz_power_level` | Power level 1–5 |
 | `number.mcz_temperature_setpoint` | Room temperature target (°C) |
 | `number.mcz_boiler_setpoint` | Boiler temperature target (°C) |
-| `number.mcz_fan_speed` | Fan speed 0–6 |
 | `number.mcz_pellet_hopper_capacity` | Estimated hopper capacity (kg, disabled by default) |
 | `number.mcz_pellet_refill_amount` | Default kg added per refill button press (disabled by default) |
 
 ### Selects
 | Entity | Description |
 |---|---|
+| `select.mcz_fan_mode` | Fan mode (Off/1–5/Auto) |
+| `select.mcz_ducted_fan_1` | Ducted fan 1 (disabled by default) |
+| `select.mcz_ducted_fan_2` | Ducted fan 2 (disabled by default) |
 | `select.mcz_profile` | Profile (Manual/Dynamic/Overnight/Comfort/Power) |
 | `select.mcz_control_mode` | Control mode (Manual/Automatic) |
 
@@ -146,8 +152,9 @@ The integration tracks pellets as a **mass balance in kg**, not rotations:
 - Feeder RPM is integrated into rotations; rotations are converted to kg via a
   learned `kg_per_rotation` factor (seeded from a typical 15 kg bag).
 - `kg_per_rotation` and `hopper_capacity_kg` are calibrated automatically from
-  clean empty → refill → empty cycles (EWMA). Both are also exposed as
-  (disabled-by-default) number entities for manual override.
+  clean empty → refill → empty cycles (EWMA). Hopper capacity and refill amount
+  are also exposed as (disabled-by-default) number entities for manual override;
+  the learned feed rate is visible on `sensor.mcz_pellet_feed_per_rotation`.
 - `button.mcz_refill_pellets` adds `pellet_refill_amount` kg (default 15) to the
   hopper. `mcz_maestro.refill_pellets` service accepts an explicit `kg` amount.
 - While the hopper is flagged empty, feeder rotations are counted as *dry spin*
