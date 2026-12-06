@@ -15,7 +15,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
-    UnitOfEnergy,
     UnitOfMass,
     UnitOfTemperature,
     UnitOfTime,
@@ -218,7 +217,7 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
     MaestroSensorDescription(
         key="Pellet_Total_Energy",
         name="Total Pellet Energy",
-        native_unit_of_measurement=UnitOfEnergy.KWH,
+        native_unit_of_measurement="kWh",
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         icon="mdi:fireplace",
