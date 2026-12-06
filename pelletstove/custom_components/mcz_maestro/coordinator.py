@@ -64,6 +64,10 @@ ROLLING_WINDOW_SECONDS = 900.0    # 15 minutes rolling window for rate calculati
 MIN_ACTIVE_BURN_RATE_KG_H = 0.25  # minimum plausible burn rate (stoves min is ~0.6 kg/h)
 DEFAULT_NOMINAL_BURN_RATE = 0.90  # fallback nominal burn rate if no history yet (~Power 2)
 PELLET_KWH_PER_KG = 4.8           # typical wood pellet calorific value (~4.8-4.9 kWh/kg)
+# Natural gas calorific value for the gas-equivalent sensor (~10-11 kWh/m3 for
+# Central European H-gas). Lets pellet consumption join an existing m3 gas meter
+# in the energy dashboard, which cannot mix volume and energy gas sources.
+GAS_EQUIVALENT_KWH_PER_M3 = 10.5
 
 
 class MaestroCoordinator(DataUpdateCoordinator):
@@ -317,6 +321,9 @@ class MaestroCoordinator(DataUpdateCoordinator):
         state["Pellet_Remaining_Weight"] = round(remaining_kg, 2)
         state["Pellet_Total_Pellets"] = round(self.total_pellets_kg, 2)
         state["Pellet_Total_Energy"] = round(self.total_pellets_kg * PELLET_KWH_PER_KG, 2)
+        state["Pellet_Total_Gas_Equivalent"] = round(
+            self.total_pellets_kg * PELLET_KWH_PER_KG / GAS_EQUIVALENT_KWH_PER_M3, 3
+        )
 
         # Check if the stove is in an active feeding/burning state (Power 1..5)
         raw_state = state.get("Stove_State")

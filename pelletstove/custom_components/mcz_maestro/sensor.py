@@ -18,6 +18,7 @@ from homeassistant.const import (
     UnitOfMass,
     UnitOfTemperature,
     UnitOfTime,
+    UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -221,6 +222,14 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         icon="mdi:fireplace",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Total_Gas_Equivalent",
+        name="Total Pellet Gas Equivalent",
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        device_class=SensorDeviceClass.GAS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:gas-cylinder",
     ),
     MaestroSensorDescription(
         key="Pellet_Hopper_Level",
