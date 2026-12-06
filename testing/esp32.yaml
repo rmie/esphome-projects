@@ -83,3 +83,33 @@ binary_sensor:
           service: switch.toggle
           data:
             entity_id: switch.eg_essenlicht_eg_essen_licht   
+
+mcz_maestro:
+  id: mcz_stove
+  auto_takeover: false
+
+text_sensor:
+  - platform: template
+    name: "MCZ Link Mode"
+    id: mcz_link_mode
+    update_interval: 5s
+    lambda: return id(mcz_stove)->link_mode_text();
+
+  - platform: template
+    name: "MCZ Stove State"
+    id: mcz_stove_state
+    update_interval: 5s
+    lambda: return id(mcz_stove)->stove_state_text();
+
+button:
+  - platform: template
+    name: "MCZ Direct Mode"
+    on_press:
+      then:
+        - lambda: id(mcz_stove)->set_link_mode(1);
+
+  - platform: template
+    name: "MCZ HA Mode"
+    on_press:
+      then:
+        - lambda: id(mcz_stove)->set_link_mode(0);
