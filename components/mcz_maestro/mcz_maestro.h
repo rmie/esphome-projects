@@ -189,7 +189,8 @@ void MaestroComponent::setup() {
 }
 
 void MaestroComponent::dump_config() {
-  ESP_LOGCONFIG(TAG, "MCZ Maestro host=%s:%u update=%ums", this->host_.c_str(), this->port_, this->update_interval_ms_);
+  ESP_LOGCONFIG(TAG, "MCZ Maestro host=%s:%u update=%lums", this->host_.c_str(),
+                static_cast<unsigned int>(this->port_), static_cast<unsigned long>(this->update_interval_ms_));
   ESP_LOGCONFIG(TAG, "  HA API configured: %s", this->ha_api_host_.empty() ? "no" : "yes");
 }
 
@@ -259,7 +260,7 @@ void MaestroComponent::start_ws_client() {
   config.uri = uri;
   config.buffer_size = 4096;
   config.task_stack = 6144;
-  config.task_priority = 5;
+  config.task_prio = 5;
   config.network_timeout_ms = 10000;
   config.reconnect_timeout_ms = 5000;
   config.ping_interval_sec = 5;
@@ -269,7 +270,7 @@ void MaestroComponent::start_ws_client() {
     ESP_LOGE(TAG, "Failed to init WS client");
     return;
   }
-  esp_websocket_client_register_events(this->ws_client_, WEBSOCKET_EVENT_ANY, ws_event_handler, this);
+  esp_websocket_register_events(this->ws_client_, WEBSOCKET_EVENT_ANY, ws_event_handler, this);
   esp_err_t err = esp_websocket_client_start(this->ws_client_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to start WS client: %s", esp_err_to_name(err));
@@ -301,7 +302,7 @@ void MaestroComponent::ws_event_handler(void *arg, esp_event_base_t base, int32_
       ESP_LOGW(TAG, "Stove WS disconnected");
       break;
     case WEBSOCKET_EVENT_DATA:
-      if (data != nullptr && data->op_code == WS_TRANSPORT_OPCODES_TEXT && data->payload_len > 0) {
+      if (data != nullptr && data->op_code == WS_TRANSPORT_OPCODES_TEXT && data->data_len > 0) {
         self->handle_ws_data(data);
       }
       break;
@@ -314,7 +315,7 @@ void MaestroComponent::ws_event_handler(void *arg, esp_event_base_t base, int32_
 }
 
 void MaestroComponent::handle_ws_data(esp_websocket_event_data_t *data) {
-  std::string message(reinterpret_cast<const char *>(data->payload), data->payload_len);
+  std::string message(reinterpret_cast<const char *>(data->data_ptr), data->data_len);
   if (message.rfind("01|", 0) == 0) {
     this->parse_info_frame(message);
   }
