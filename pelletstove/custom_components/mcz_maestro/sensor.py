@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
+    UnitOfEnergy,
     UnitOfMass,
     UnitOfTemperature,
     UnitOfTime,
@@ -184,11 +185,43 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
         icon="mdi:counter",
     ),
     MaestroSensorDescription(
+        key="Pellet_Fed_Rotations",
+        name="Pellet-Delivering Rotations",
+        native_unit_of_measurement="rotations",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:rotate-right",
+        entity_registry_enabled_default=False,
+    ),
+    MaestroSensorDescription(
         key="Pellet_Rotations_Since_Refill",
         name="Rotations Since Refill",
         native_unit_of_measurement="rotations",
         state_class=SensorStateClass.TOTAL,
         icon="mdi:rotate-right",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Dry_Rotations_Since_Refill",
+        name="Dry-Spin Rotations Since Refill",
+        native_unit_of_measurement="rotations",
+        state_class=SensorStateClass.TOTAL,
+        icon="mdi:rotate-orbit",
+        entity_registry_enabled_default=False,
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Total_Pellets",
+        name="Total Pellets Consumed",
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:fireplace",
+    ),
+    MaestroSensorDescription(
+        key="Pellet_Total_Energy",
+        name="Total Pellet Energy",
+        native_unit_of_measurement=UnitOfEnergy.KWH,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:fireplace",
     ),
     MaestroSensorDescription(
         key="Pellet_Hopper_Level",
@@ -226,6 +259,21 @@ SENSOR_DESCRIPTIONS: tuple[MaestroSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         icon="mdi:calendar-check",
     ),
+    MaestroSensorDescription(
+        key="Pellet_Empty_Detected_At",
+        name="Pellet Empty Detected At",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:fire-off",
+        entity_registry_enabled_default=False,
+    ),
+    MaestroSensorDescription(
+        key="Pellet_KG_Per_Rotation",
+        name="Pellet Feed per Rotation",
+        native_unit_of_measurement="g/rotation",
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:scale-balance",
+        entity_registry_enabled_default=False,
+    ),
 )
 
 
@@ -261,6 +309,11 @@ class MaestroSensor(MaestroEntity, SensorEntity):
         if self._key == "Stove_State":
             return STOVE_STATES.get(raw, f"Unknown ({raw})")
         if self._key == "Pellet_Last_Refill":
+            try:
+                return datetime.fromisoformat(str(raw))
+            except Exception:
+                return None
+        if self._key == "Pellet_Empty_Detected_At":
             try:
                 return datetime.fromisoformat(str(raw))
             except Exception:

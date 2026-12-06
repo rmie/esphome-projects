@@ -1249,7 +1249,7 @@ lvgl:
                   x: 24
                   y: 75
                   width: 350
-                  text: "Behälter auf 100% zurücksetzen?\n15.0 kg Pellets hinzugefügt."
+                  text: "Pelletvorrat auffüllen?\nDer Füllstand wird um die eingestellte Menge erhöht."
                   styles: style_text_medium
 
               - button:

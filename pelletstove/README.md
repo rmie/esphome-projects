@@ -96,6 +96,16 @@ If you run `git daemon` on your development PC (same loop as `esphome-local-dev`
 | `sensor.mcz_number_of_ignitions` | Total ignition count |
 | `sensor.mcz_minutes_to_switch_off` | Countdown to auto-off |
 | `sensor.mcz_total_operating_hours` | Total run hours |
+| `sensor.mcz_total_pellets` | Lifetime pellets consumed (kg, total increasing) |
+| `sensor.mcz_total_pellet_energy` | Lifetime pellet energy (kWh @ 4.8 kWh/kg, total increasing — usable as energy-dashboard gas source) |
+| `sensor.mcz_pellet_hopper_level` | Estimated hopper fill level (%) |
+| `sensor.mcz_pellet_remaining_weight` | Estimated pellets left in hopper (kg) |
+| `sensor.mcz_pellet_burn_rate` | Current pellet consumption rate (kg/h) |
+| `sensor.mcz_pellet_time_remaining` | Estimated burn time left (h) |
+| `sensor.mcz_rotations_since_refill` | Pellet-delivering feeder rotations since last refill |
+| `sensor.mcz_last_pellet_refill` | Timestamp of last recorded refill |
+| `sensor.mcz_pellet_empty_detected_at` | Timestamp of last empty-hopper detection (disabled by default) |
+| `sensor.mcz_pellet_feed_per_rotation` | Learned feed rate per revolution, g/rotation (disabled by default) |
 
 ### Switches
 | Entity | Description |
@@ -113,6 +123,8 @@ If you run `git daemon` on your development PC (same loop as `esphome-local-dev`
 | `number.mcz_temperature_setpoint` | Room temperature target (°C) |
 | `number.mcz_boiler_setpoint` | Boiler temperature target (°C) |
 | `number.mcz_fan_speed` | Fan speed 0–6 |
+| `number.mcz_pellet_hopper_capacity` | Estimated hopper capacity (kg, disabled by default) |
+| `number.mcz_pellet_refill_amount` | Default kg added per refill button press (disabled by default) |
 
 ### Selects
 | Entity | Description |
@@ -125,6 +137,47 @@ If you run `git daemon` on your development PC (same loop as `esphome-local-dev`
 |---|---|
 | `binary_sensor.mcz_stove_on` | True when stove flame is active |
 | `binary_sensor.mcz_diagnostics_mode` | True when in diagnostics mode |
+| `binary_sensor.mcz_pellet_hopper_empty` | True when hopper is flagged empty (refill needed) |
+
+## Pellet Tracking Model
+
+The integration tracks pellets as a **mass balance in kg**, not rotations:
+
+- Feeder RPM is integrated into rotations; rotations are converted to kg via a
+  learned `kg_per_rotation` factor (seeded from a typical 15 kg bag).
+- `kg_per_rotation` and `hopper_capacity_kg` are calibrated automatically from
+  clean empty → refill → empty cycles (EWMA). Both are also exposed as
+  (disabled-by-default) number entities for manual override.
+- `button.mcz_refill_pellets` adds `pellet_refill_amount` kg (default 15) to the
+  hopper. `mcz_maestro.refill_pellets` service accepts an explicit `kg` amount.
+- While the hopper is flagged empty, feeder rotations are counted as *dry spin*
+  and excluded from consumption (the worm wheel keeps turning on an empty auger).
+
+### Empty detection
+
+Two signals flag `binary_sensor.mcz_pellet_hopper_empty` and fire the
+`mcz_maestro_pellet_empty` event (usable in automations):
+
+1. **Fume starvation** — fume temperature stays >10 °C below its learned
+   per-power-level baseline for >10 min while feed RPM and power level are
+   constant. The downward baseline update is gated so starvation cannot poison
+   the baseline.
+2. **Flame errors** — transition from a power state into error A01/A02
+   (ignition failed / no flame).
+
+Detection latches until the next refill. Example automation:
+
+```yaml
+automation:
+  - alias: Pellet stove empty
+    triggers:
+      - platform: event
+        event_type: mcz_maestro_pellet_empty
+    actions:
+      - action: notify.mobile_app_phone
+        data:
+          message: "Pellet stove hopper is empty — refill needed"
+```
 
 ## Migrating from maestrogateway
 

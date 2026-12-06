@@ -26,6 +26,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if not hass.services.has_service(DOMAIN, "refill_pellets"):
+
+        async def _async_refill_pellets(call) -> None:
+            kg = call.data.get("kg")
+            for coord in hass.data.get(DOMAIN, {}).values():
+                await coord.async_refill_pellets(kg)
+
+        hass.services.async_register(
+            DOMAIN, "refill_pellets", _async_refill_pellets
+        )
+
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     return True
 

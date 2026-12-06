@@ -40,6 +40,12 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MaestroBinarySensorDescription, ...] = (
         icon="mdi:tools",
         entity_registry_enabled_default=False,
     ),
+    MaestroBinarySensorDescription(
+        key="Pellet_Empty",
+        name="Pellet Hopper Empty",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        icon="mdi:fire-off",
+    ),
 )
 
 

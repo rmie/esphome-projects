@@ -27,14 +27,40 @@ from .maestro_client import MaestroClient
 
 _LOGGER = logging.getLogger(__name__)
 
-STORAGE_VERSION = 1
+STORAGE_VERSION = 2
 STORAGE_KEY = f"{DOMAIN}.storage"
 
-DEFAULT_BAG_CAPACITY = 350000.0   # rotations per bag (~15kg)
-BAG_WEIGHT_KG = 15.0              # standard pellet bag weight
+# Pellet mass-balance model. Rotations are converted to kg via a learned
+# kg_per_rotation factor; hopper level is tracked in kg, not rotations.
+DEFAULT_KG_PER_ROTATION = 15.0 / 350000.0  # ~4.29e-5 kg per worm-wheel rotation
+DEFAULT_HOPPER_CAPACITY_KG = 12.0
+DEFAULT_REFILL_AMOUNT_KG = 15.0
+KG_PER_ROTATION_MIN = 1.0e-5
+KG_PER_ROTATION_MAX = 1.0e-4
+HOPPER_CAPACITY_MIN_KG = 3.0
+HOPPER_CAPACITY_MAX_KG = 30.0
+KG_EWMA_ALPHA = 0.3
+MIN_CLEAN_CYCLE_ROTATIONS = 1000.0
+
+# Fume-temperature starvation detector. Per-power-level EMA baseline of fume
+# temperature; starvation = sustained deficit below baseline while feed RPM
+# and power level stay constant.
+FUME_BASELINE_ALPHA = 0.03          # EMA weight per sample (~15s poll)
+FUME_BASELINE_DOWN_BAND_C = 8.0     # downward baseline updates blocked beyond this
+FUME_MIN_BURN_TEMP_C = 60.0         # don't seed a baseline below this
+STARVATION_DEFICIT_C = 10.0         # fume must be this far below baseline
+STARVATION_CONFIRM_S = 600.0        # deficit must persist this long
+MIN_FEED_RPM = 50.0
+
+# Stove states meaning "actively burning at a power level"
+POWER_STATES = range(11, 16)
+# Stove error states that indicate flame/feed failure (A01 ignition, A02 no flame)
+FLAME_ERROR_STATES = {50, 51}
+
 ROLLING_WINDOW_SECONDS = 900.0    # 15 minutes rolling window for rate calculation
 MIN_ACTIVE_BURN_RATE_KG_H = 0.25  # minimum plausible burn rate (stoves min is ~0.6 kg/h)
 DEFAULT_NOMINAL_BURN_RATE = 0.90  # fallback nominal burn rate if no history yet (~Power 2)
+PELLET_KWH_PER_KG = 4.8           # typical wood pellet calorific value (~4.8-4.9 kWh/kg)
 
 
 class MaestroCoordinator(DataUpdateCoordinator):
@@ -56,14 +82,35 @@ class MaestroCoordinator(DataUpdateCoordinator):
 
         # Persistent storage for pellet tracking
         self._store = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{entry.entry_id}")
-        self.total_rotations: float = 0.0
-        self.rotations_since_refill: float = 0.0
-        self.bag_capacity: float = DEFAULT_BAG_CAPACITY
+
+        # Rotation counters
+        self.total_rotations: float = 0.0          # every revolution, incl. dry spin
+        self.fed_rotations: float = 0.0            # revolutions while delivering pellets
+        self.fed_rotations_since_refill: float = 0.0
+        self.dry_rotations_since_refill: float = 0.0
+
+        # Mass-balance pellet model
+        self.pellets_kg_in_hopper: float = DEFAULT_HOPPER_CAPACITY_KG
+        self.total_pellets_kg: float = 0.0
+        self.kg_per_rotation: float = DEFAULT_KG_PER_ROTATION
+        self.hopper_capacity_kg: float = DEFAULT_HOPPER_CAPACITY_KG
+        self.refill_amount_kg: float = DEFAULT_REFILL_AMOUNT_KG
+
+        # Empty detection state
+        self.pellet_empty: bool = False
+        self.empty_detected_at: str | None = None
+        self.last_empty_detected_at: str | None = None
+        self._starvation_since: float | None = None
+        self._last_detect_power_level: int | None = None
+        self._fume_baselines: dict[int, float] = {}
+        self._last_clean_refill: dict[str, float] | None = None
+        self._last_power_state: int | None = None
+
         self.last_refill: str | None = None
         self._last_active_burn_rate_kg_h: float = DEFAULT_NOMINAL_BURN_RATE
         self._last_rpm_time: float | None = None
 
-        # Rolling window history for burn rate: deque of (monotonic_timestamp, total_rotations)
+        # Rolling window history for burn rate: deque of (monotonic_timestamp, fed_rotations)
         self._rate_history: deque[tuple[float, float]] = deque()
 
     @property
@@ -77,16 +124,9 @@ class MaestroCoordinator(DataUpdateCoordinator):
 
     async def async_connect(self) -> None:
         """Load persistent pellet data, create and start the WebSocket client."""
-        # Load saved pellet tracking state
         stored_data = await self._store.async_load()
         if stored_data:
-            self.total_rotations = float(stored_data.get("total_rotations", 0.0))
-            self.rotations_since_refill = float(stored_data.get("rotations_since_refill", 0.0))
-            self.bag_capacity = float(stored_data.get("bag_capacity", DEFAULT_BAG_CAPACITY))
-            self.last_refill = stored_data.get("last_refill")
-            stored_rate = stored_data.get("last_active_burn_rate")
-            if stored_rate and float(stored_rate) >= MIN_ACTIVE_BURN_RATE_KG_H:
-                self._last_active_burn_rate_kg_h = float(stored_rate)
+            self._load_stored_data(stored_data)
 
         opts = self._entry.data
         self._client = MaestroClient(
@@ -102,6 +142,47 @@ class MaestroCoordinator(DataUpdateCoordinator):
         # Give the connection a moment to establish
         await asyncio.sleep(1)
 
+    def _load_stored_data(self, stored_data: dict) -> None:
+        """Load persisted pellet data, migrating schema v1 (rotations/bag) to v2 (kg)."""
+        self.total_rotations = float(stored_data.get("total_rotations", 0.0))
+        self.last_refill = stored_data.get("last_refill")
+
+        if "pellets_kg_in_hopper" in stored_data:
+            # Schema v2
+            self.fed_rotations = float(stored_data.get("fed_rotations", self.total_rotations))
+            self.fed_rotations_since_refill = float(stored_data.get("fed_rotations_since_refill", 0.0))
+            self.dry_rotations_since_refill = float(stored_data.get("dry_rotations_since_refill", 0.0))
+            self.pellets_kg_in_hopper = float(stored_data.get("pellets_kg_in_hopper", DEFAULT_HOPPER_CAPACITY_KG))
+            self.total_pellets_kg = float(stored_data.get("total_pellets_kg", 0.0))
+            self.kg_per_rotation = float(stored_data.get("kg_per_rotation", DEFAULT_KG_PER_ROTATION))
+            self.hopper_capacity_kg = float(stored_data.get("hopper_capacity_kg", DEFAULT_HOPPER_CAPACITY_KG))
+            self.refill_amount_kg = float(stored_data.get("refill_amount_kg", DEFAULT_REFILL_AMOUNT_KG))
+            self.pellet_empty = bool(stored_data.get("pellet_empty", False))
+            self.empty_detected_at = stored_data.get("empty_detected_at")
+            self.last_empty_detected_at = stored_data.get("last_empty_detected_at")
+            self._last_clean_refill = stored_data.get("last_clean_refill")
+            baselines = stored_data.get("fume_baselines") or {}
+            self._fume_baselines = {int(k): float(v) for k, v in baselines.items()}
+        else:
+            # Schema v1: rotations_since_refill + bag_capacity (rotations per 15kg bag)
+            rotations_since_refill = float(stored_data.get("rotations_since_refill", 0.0))
+            bag_capacity = float(stored_data.get("bag_capacity", 350000.0))
+            self.fed_rotations = self.total_rotations
+            self.fed_rotations_since_refill = rotations_since_refill
+            remaining_fraction = max(0.0, min(1.0, 1.0 - rotations_since_refill / bag_capacity))
+            self.pellets_kg_in_hopper = remaining_fraction * DEFAULT_HOPPER_CAPACITY_KG
+            self.kg_per_rotation = DEFAULT_KG_PER_ROTATION
+
+        stored_rate = stored_data.get("last_active_burn_rate")
+        if stored_rate and float(stored_rate) >= MIN_ACTIVE_BURN_RATE_KG_H:
+            self._last_active_burn_rate_kg_h = float(stored_rate)
+
+        # Sanity-clamp learned/config values
+        self.kg_per_rotation = min(max(self.kg_per_rotation, KG_PER_ROTATION_MIN), KG_PER_ROTATION_MAX)
+        self.hopper_capacity_kg = min(max(self.hopper_capacity_kg, HOPPER_CAPACITY_MIN_KG), HOPPER_CAPACITY_MAX_KG)
+        self.pellets_kg_in_hopper = min(max(self.pellets_kg_in_hopper, 0.0), self.hopper_capacity_kg)
+        self.refill_amount_kg = min(max(self.refill_amount_kg, 0.5), 30.0)
+
     async def async_disconnect(self) -> None:
         await self._async_save_pellet_data()
         if self._client:
@@ -113,9 +194,20 @@ class MaestroCoordinator(DataUpdateCoordinator):
         await self._store.async_save(
             {
                 "total_rotations": round(self.total_rotations, 1),
-                "rotations_since_refill": round(self.rotations_since_refill, 1),
-                "bag_capacity": self.bag_capacity,
+                "fed_rotations": round(self.fed_rotations, 1),
+                "fed_rotations_since_refill": round(self.fed_rotations_since_refill, 1),
+                "dry_rotations_since_refill": round(self.dry_rotations_since_refill, 1),
+                "pellets_kg_in_hopper": round(self.pellets_kg_in_hopper, 3),
+                "total_pellets_kg": round(self.total_pellets_kg, 3),
+                "kg_per_rotation": self.kg_per_rotation,
+                "hopper_capacity_kg": self.hopper_capacity_kg,
+                "refill_amount_kg": self.refill_amount_kg,
+                "pellet_empty": self.pellet_empty,
+                "empty_detected_at": self.empty_detected_at,
+                "last_empty_detected_at": self.last_empty_detected_at,
                 "last_refill": self.last_refill,
+                "last_clean_refill": self._last_clean_refill,
+                "fume_baselines": {str(k): round(v, 2) for k, v in self._fume_baselines.items()},
                 "last_active_burn_rate": round(self._last_active_burn_rate_kg_h, 3),
             }
         )
@@ -124,19 +216,77 @@ class MaestroCoordinator(DataUpdateCoordinator):
     # Pellet Tracking Actions
     # ------------------------------------------------------------------
 
-    async def async_refill_pellets(self) -> None:
-        """Reset the counter since last refill and save."""
-        self.rotations_since_refill = 0.0
+    async def async_refill_pellets(self, kg: float | None = None) -> None:
+        """Record a pellet refill: add kg to the hopper mass balance.
+
+        If the hopper was flagged empty, this completes a clean fill cycle and
+        feeds the kg_per_rotation / hopper_capacity learners.
+        """
+        amount = self.refill_amount_kg if kg is None else float(kg)
+        amount = min(max(amount, 0.1), 30.0)
+
+        pellets_before = self.pellets_kg_in_hopper
+        was_empty = self.pellet_empty or pellets_before <= 0.05
+
+        # Learning from a completed empty -> fill -> empty cycle:
+        # the previous clean refill's kg was fully delivered since then.
+        if was_empty and self._last_clean_refill is not None:
+            prev_rot = float(self._last_clean_refill.get("rot", 0.0))
+            prev_kg = float(self._last_clean_refill.get("kg", 0.0))
+            interval_rot = self.fed_rotations - prev_rot
+            if interval_rot >= MIN_CLEAN_CYCLE_ROTATIONS and prev_kg > 0:
+                sample = prev_kg / interval_rot
+                if KG_PER_ROTATION_MIN <= sample <= KG_PER_ROTATION_MAX:
+                    self.kg_per_rotation += KG_EWMA_ALPHA * (sample - self.kg_per_rotation)
+                    _LOGGER.info(
+                        "Updated kg_per_rotation -> %.3e (sample %.3e from %.1f kg / %.0f rot)",
+                        self.kg_per_rotation, sample, prev_kg, interval_rot,
+                    )
+            # Hopper capacity ≈ amount the user puts in from empty
+            if prev_kg > 0:
+                self.hopper_capacity_kg += KG_EWMA_ALPHA * (prev_kg - self.hopper_capacity_kg)
+                self.hopper_capacity_kg = min(
+                    max(self.hopper_capacity_kg, HOPPER_CAPACITY_MIN_KG), HOPPER_CAPACITY_MAX_KG
+                )
+
+        self.pellets_kg_in_hopper = min(
+            self.hopper_capacity_kg, self.pellets_kg_in_hopper + amount
+        )
+        effective_added = self.pellets_kg_in_hopper - pellets_before
+
+        # Chain tracking for the next clean cycle
+        if was_empty:
+            self._last_clean_refill = {"rot": self.fed_rotations, "kg": effective_added}
+        else:
+            self._last_clean_refill = None
+
+        self.pellet_empty = False
+        self.fed_rotations_since_refill = 0.0
+        self.dry_rotations_since_refill = 0.0
         self.last_refill = datetime.now(timezone.utc).isoformat()
         await self._async_save_pellet_data()
-        _LOGGER.info("Pellet refill recorded: reset rotations to 0")
+        _LOGGER.info(
+            "Pellet refill recorded: +%.1f kg (effective %.1f), hopper now %.1f kg",
+            amount, effective_added, self.pellets_kg_in_hopper,
+        )
         if self.data:
             self._inject_pellet_metrics(self.data)
             self.async_set_updated_data(dict(self.data))
 
-    async def async_set_bag_capacity(self, capacity: float) -> None:
-        """Update bag capacity setting."""
-        self.bag_capacity = max(1000.0, float(capacity))
+    async def async_set_hopper_capacity(self, capacity_kg: float) -> None:
+        """Update hopper capacity setting (kg)."""
+        self.hopper_capacity_kg = min(
+            max(float(capacity_kg), HOPPER_CAPACITY_MIN_KG), HOPPER_CAPACITY_MAX_KG
+        )
+        self.pellets_kg_in_hopper = min(self.pellets_kg_in_hopper, self.hopper_capacity_kg)
+        await self._async_save_pellet_data()
+        if self.data:
+            self._inject_pellet_metrics(self.data)
+            self.async_set_updated_data(dict(self.data))
+
+    async def async_set_refill_amount(self, amount_kg: float) -> None:
+        """Update the default refill amount (kg) used by the refill button."""
+        self.refill_amount_kg = min(max(float(amount_kg), 0.5), 30.0)
         await self._async_save_pellet_data()
         if self.data:
             self._inject_pellet_metrics(self.data)
@@ -146,17 +296,24 @@ class MaestroCoordinator(DataUpdateCoordinator):
         """Add calculated pellet metrics and predictions into state dict."""
         now = time.monotonic()
         state["Pellet_Total_Rotations"] = round(self.total_rotations)
-        state["Pellet_Rotations_Since_Refill"] = round(self.rotations_since_refill)
+        state["Pellet_Fed_Rotations"] = round(self.fed_rotations)
+        state["Pellet_Rotations_Since_Refill"] = round(self.fed_rotations_since_refill)
+        state["Pellet_Dry_Rotations_Since_Refill"] = round(self.dry_rotations_since_refill)
         state["Pellet_Last_Refill"] = self.last_refill
-        state["Pellet_Bag_Capacity"] = self.bag_capacity
+        state["Pellet_Hopper_Capacity"] = self.hopper_capacity_kg
+        state["Pellet_Refill_Amount"] = self.refill_amount_kg
+        state["Pellet_KG_Per_Rotation"] = self.kg_per_rotation * 1000.0  # g per rotation
+        state["Pellet_Empty"] = self.pellet_empty
+        state["Pellet_Empty_Detected_At"] = self.last_empty_detected_at
 
-        # Remaining capacity
-        remaining_rotations = max(0.0, self.bag_capacity - self.rotations_since_refill)
-        remaining_pct = max(0.0, min(100.0, 100.0 * (remaining_rotations / self.bag_capacity)))
-        remaining_weight_kg = (remaining_rotations / self.bag_capacity) * BAG_WEIGHT_KG
+        # Remaining capacity (mass balance)
+        remaining_kg = max(0.0, min(self.pellets_kg_in_hopper, self.hopper_capacity_kg))
+        remaining_pct = 100.0 * remaining_kg / self.hopper_capacity_kg
 
         state["Pellet_Hopper_Level"] = round(remaining_pct, 1)
-        state["Pellet_Remaining_Weight"] = round(remaining_weight_kg, 1)
+        state["Pellet_Remaining_Weight"] = round(remaining_kg, 2)
+        state["Pellet_Total_Pellets"] = round(self.total_pellets_kg, 2)
+        state["Pellet_Total_Energy"] = round(self.total_pellets_kg * PELLET_KWH_PER_KG, 2)
 
         # Check if the stove is in an active feeding/burning state (Power 1..5)
         raw_state = state.get("Stove_State")
@@ -166,18 +323,18 @@ class MaestroCoordinator(DataUpdateCoordinator):
             stove_state = 0
 
         rpm = state.get("RPM_WormWheel_Live") or 0
-        is_actively_feeding = (11 <= stove_state <= 15) and (rpm > 0)
+        is_actively_feeding = (11 <= stove_state <= 15) and (rpm > 0) and not self.pellet_empty
 
         current_rate_kg_h = 0.0
 
         if is_actively_feeding and len(self._rate_history) >= 2:
             oldest_time, oldest_rot = self._rate_history[0]
             elapsed_window = now - oldest_time
-            delta_rot = self.total_rotations - oldest_rot
+            delta_rot = self.fed_rotations - oldest_rot
 
             if elapsed_window >= 60.0 and delta_rot > 0:
                 rotations_per_hour = (delta_rot / elapsed_window) * 3600.0
-                calc_rate = (rotations_per_hour / self.bag_capacity) * BAG_WEIGHT_KG
+                calc_rate = rotations_per_hour * self.kg_per_rotation
                 if calc_rate >= MIN_ACTIVE_BURN_RATE_KG_H:
                     current_rate_kg_h = calc_rate
                     self._last_active_burn_rate_kg_h = calc_rate
@@ -190,8 +347,10 @@ class MaestroCoordinator(DataUpdateCoordinator):
         # When cooling down or off, use the last active rate (prevents division by zero / decaying rate explosion)
         effective_pred_rate = current_rate_kg_h if current_rate_kg_h >= MIN_ACTIVE_BURN_RATE_KG_H else self._last_active_burn_rate_kg_h
 
-        if effective_pred_rate >= MIN_ACTIVE_BURN_RATE_KG_H and remaining_weight_kg > 0:
-            state["Pellet_Time_Remaining"] = round(remaining_weight_kg / effective_pred_rate, 1)
+        if self.pellet_empty:
+            state["Pellet_Time_Remaining"] = 0.0
+        elif effective_pred_rate >= MIN_ACTIVE_BURN_RATE_KG_H and remaining_kg > 0:
+            state["Pellet_Time_Remaining"] = round(remaining_kg / effective_pred_rate, 1)
         else:
             state["Pellet_Time_Remaining"] = None
 
@@ -237,34 +396,145 @@ class MaestroCoordinator(DataUpdateCoordinator):
                 delta_rotations = (float(rpm) * elapsed_sec) / 60.0
                 if delta_rotations > 0:
                     self.total_rotations += delta_rotations
-                    self.rotations_since_refill += delta_rotations
-                    # Save periodically every 500 rotations
-                    if int(self.rotations_since_refill) % 500 < int(delta_rotations) + 1:
-                        self.hass.async_create_task(self._async_save_pellet_data())
+                    if self.pellet_empty:
+                        # Feeder is spinning dry — do not credit pellet consumption
+                        self.dry_rotations_since_refill += delta_rotations
+                    else:
+                        self.fed_rotations += delta_rotations
+                        self.fed_rotations_since_refill += delta_rotations
+                        consumed_kg = delta_rotations * self.kg_per_rotation
+                        self.pellets_kg_in_hopper = max(0.0, self.pellets_kg_in_hopper - consumed_kg)
+                        self.total_pellets_kg += consumed_kg
+                        # Save periodically every 500 rotations
+                        if int(self.fed_rotations_since_refill) % 500 < int(delta_rotations) + 1:
+                            self.hass.async_create_task(self._async_save_pellet_data())
 
         self._last_rpm_time = now
 
-        # Only accumulate rate history while actively feeding pellets
+        # Detect flame-error transitions while burning (secondary empty signal)
         raw_state = state.get("Stove_State")
         try:
             stove_state = int(raw_state) if raw_state is not None else 0
         except (ValueError, TypeError):
             stove_state = 0
+        if (
+            self._last_power_state in POWER_STATES
+            and stove_state in FLAME_ERROR_STATES
+            and not self.pellet_empty
+        ):
+            self._mark_pellet_empty("stove_error", state)
+        if stove_state in POWER_STATES:
+            self._last_power_state = stove_state
 
-        if (11 <= stove_state <= 15) and ((rpm or 0) > 0):
-            self._rate_history.append((now, self.total_rotations))
+        # Only accumulate rate history while actively feeding pellets
+        if (11 <= stove_state <= 15) and ((rpm or 0) > 0) and not self.pellet_empty:
+            self._rate_history.append((now, self.fed_rotations))
             cutoff = now - ROLLING_WINDOW_SECONDS
             while self._rate_history and self._rate_history[0][0] < cutoff:
                 self._rate_history.popleft()
-        else:
+        elif self._rate_history:
             # Feeder is stopped (cooling down, extinguishing, off, or pause)
             # Clear the rate history buffer so old rotations don't create a false decaying rate
-            if self._rate_history:
-                self._rate_history.clear()
+            self._rate_history.clear()
+
+        # Fume-temperature starvation detection
+        self._update_starvation_detection(state, now)
 
         # Inject pellet fields & predictions into coordinator data
         self._inject_pellet_metrics(state)
         self.async_set_updated_data(state)
+
+    def _update_starvation_detection(self, state: dict, now: float) -> None:
+        """Detect pellet starvation: fume temp falls below the per-power-level
+        baseline while feed RPM and power level remain constant."""
+        raw_state = state.get("Stove_State")
+        try:
+            stove_state = int(raw_state) if raw_state is not None else 0
+        except (ValueError, TypeError):
+            return
+
+        rpm = state.get("RPM_WormWheel_Live") or 0
+        fume = state.get("Fume_Temperature")
+        power_level = state.get("Power_Level")
+
+        feeding = (
+            stove_state in POWER_STATES
+            and rpm > MIN_FEED_RPM
+            and power_level is not None
+            and fume is not None
+        )
+        if not feeding:
+            self._starvation_since = None
+            return
+
+        try:
+            pl = int(power_level)
+        except (ValueError, TypeError):
+            self._starvation_since = None
+            return
+        if not 1 <= pl <= 5:
+            self._starvation_since = None
+            return
+
+        # Power-level change resets deficit accumulation
+        if pl != self._last_detect_power_level:
+            self._last_detect_power_level = pl
+            self._starvation_since = None
+
+        baseline = self._fume_baselines.get(pl)
+        if baseline is None:
+            # Seed baseline once burning hot enough
+            if fume >= FUME_MIN_BURN_TEMP_C:
+                self._fume_baselines[pl] = float(fume)
+                baseline = float(fume)
+            else:
+                return
+        else:
+            # Asymmetric EMA: upward updates always allowed (power bumps, ramp-up),
+            # downward updates blocked beyond a band so starvation can't poison baseline
+            if fume >= baseline - FUME_BASELINE_DOWN_BAND_C:
+                self._fume_baselines[pl] = baseline + FUME_BASELINE_ALPHA * (fume - baseline)
+                baseline = self._fume_baselines[pl]
+
+        deficit = baseline - fume
+        if deficit >= STARVATION_DEFICIT_C:
+            if self._starvation_since is None:
+                self._starvation_since = now
+            elif (
+                now - self._starvation_since >= STARVATION_CONFIRM_S
+                and not self.pellet_empty
+            ):
+                self._mark_pellet_empty("fume_starvation", state)
+        else:
+            self._starvation_since = None
+
+    def _mark_pellet_empty(self, reason: str, state: dict) -> None:
+        """Latch the hopper-empty flag, freeze consumption accounting, notify."""
+        self.pellet_empty = True
+        now_iso = datetime.now(timezone.utc).isoformat()
+        self.empty_detected_at = now_iso
+        self.last_empty_detected_at = now_iso
+        self.pellets_kg_in_hopper = 0.0
+        self._starvation_since = None
+
+        _LOGGER.warning(
+            "Pellet hopper empty detected (%s): fume=%.1f, power_level=%s, rpm=%s",
+            reason,
+            state.get("Fume_Temperature") or -1,
+            state.get("Power_Level"),
+            state.get("RPM_WormWheel_Live"),
+        )
+        self.hass.bus.async_fire(
+            f"{DOMAIN}_pellet_empty",
+            {
+                "reason": reason,
+                "power_level": state.get("Power_Level"),
+                "fume_temperature": state.get("Fume_Temperature"),
+                "rpm_worm_wheel": state.get("RPM_WormWheel_Live"),
+                "total_rotations": round(self.total_rotations),
+            },
+        )
+        self.hass.async_create_task(self._async_save_pellet_data())
 
     @callback
     def _handle_connected(self) -> None:

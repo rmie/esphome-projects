@@ -1,4 +1,4 @@
-"""Number platform for MCZ Maestro — temperature setpoints, power level, and pellet capacity."""
+"""Number platform for MCZ Maestro — temperature setpoints, power level, and pellet tracking settings."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -61,14 +61,25 @@ NUMBER_DESCRIPTIONS: tuple[MaestroNumberDescription, ...] = (
         icon="mdi:fire",
     ),
     MaestroNumberDescription(
-        key="Pellet_Bag_Capacity",
-        name="Pellet Bag Capacity",
-        native_min_value=50000,
-        native_max_value=1000000,
-        native_step=5000,
+        key="Pellet_Hopper_Capacity",
+        name="Pellet Hopper Capacity",
+        native_min_value=3.0,
+        native_max_value=30.0,
+        native_step=0.5,
         mode=NumberMode.BOX,
-        native_unit_of_measurement="rotations",
-        icon="mdi:weight-kilogram",
+        native_unit_of_measurement="kg",
+        icon="mdi:silo",
+        entity_registry_enabled_default=False,
+    ),
+    MaestroNumberDescription(
+        key="Pellet_Refill_Amount",
+        name="Pellet Refill Amount",
+        native_min_value=0.5,
+        native_max_value=30.0,
+        native_step=0.5,
+        mode=NumberMode.BOX,
+        native_unit_of_measurement="kg",
+        icon="mdi:bag-personal",
         entity_registry_enabled_default=False,
     ),
 )
@@ -99,16 +110,21 @@ class MaestroNumber(MaestroEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
-        if self._key == "Pellet_Bag_Capacity":
-            return self.coordinator.bag_capacity
+        if self._key == "Pellet_Hopper_Capacity":
+            return self.coordinator.hopper_capacity_kg
+        if self._key == "Pellet_Refill_Amount":
+            return self.coordinator.refill_amount_kg
         val = self._state_value()
         if val is None:
             return None
         return float(val)
 
     async def async_set_native_value(self, value: float) -> None:
-        if self._key == "Pellet_Bag_Capacity":
-            await self.coordinator.async_set_bag_capacity(value)
+        if self._key == "Pellet_Hopper_Capacity":
+            await self.coordinator.async_set_hopper_capacity(value)
+            return
+        if self._key == "Pellet_Refill_Amount":
+            await self.coordinator.async_set_refill_amount(value)
             return
         if self.entity_description.command_name:
             self.coordinator.send_command(self.entity_description.command_name, value)

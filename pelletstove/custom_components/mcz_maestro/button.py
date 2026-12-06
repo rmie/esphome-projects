@@ -51,6 +51,6 @@ class MaestroButton(MaestroEntity, ButtonEntity):
         self._attr_name = description.name
 
     async def async_press(self) -> None:
-        """Handle button press: reset pellet consumption counter."""
+        """Handle button press: record pellet refill using configured amount."""
         if self._key == "refill_pellets":
             await self.coordinator.async_refill_pellets()
