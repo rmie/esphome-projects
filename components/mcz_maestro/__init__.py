@@ -57,5 +57,5 @@ async def to_code(config):
     cg.add(var.set_auto_takeover(config[CONF_AUTO_TAKEOVER]))
 
     if CORE.is_esp32:
-        esp32.include_builtin_idf_component("esp_websocket_client")
+        esp32.add_idf_component(name="espressif/esp_websocket_client", ref="^1.2.3")
         esp32.include_builtin_idf_component("esp_http_client")
