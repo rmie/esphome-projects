@@ -141,6 +141,7 @@ class MaestroComponent : public Component {
   uint32_t takeover_since_ms_ = 0;
 
   LinkMode link_mode_ = LINK_HA;
+  LinkMode offline_restore_mode_ = LINK_HA;
 
   esp_websocket_client_handle_t ws_client_ = nullptr;
   bool ws_connected_ = false;
@@ -211,13 +212,14 @@ void MaestroComponent::update_link() {
     if (this->link_mode_ != LINK_OFFLINE) {
       ESP_LOGW(TAG, "WiFi disconnected");
       this->stop_ws_client();
+      this->offline_restore_mode_ = this->link_mode_;
       this->link_mode_ = LINK_OFFLINE;
     }
     return;
   }
 
   if (this->link_mode_ == LINK_OFFLINE) {
-    this->link_mode_ = LINK_HA;
+    this->link_mode_ = this->offline_restore_mode_;
   }
 
   if (this->link_mode_ == LINK_HA && this->auto_takeover_ && this->ha_connected_ != nullptr) {
