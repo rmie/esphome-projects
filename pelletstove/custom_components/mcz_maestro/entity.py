@@ -16,6 +16,7 @@ class MaestroEntity(CoordinatorEntity[MaestroCoordinator]):
     def __init__(self, coordinator: MaestroCoordinator, key: str) -> None:
         super().__init__(coordinator)
         self._key = key
+        self._attr_translation_key = key.lower()
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.config_entry.entry_id)},

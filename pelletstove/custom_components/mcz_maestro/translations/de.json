@@ -1,0 +1,106 @@
+{
+  "entity": {
+    "switch": {
+      "power": {
+        "name": "Power",
+        "description": "Ofen ein- oder ausschalten."
+      },
+      "eco_mode": {
+        "name": "Eco-Modus",
+        "description": "Eco-Modus — senkt die Verbrennungstemperatur zum Pelletsparen."
+      },
+      "silent_mode": {
+        "name": "Silent-Modus",
+        "description": "Reduziert Lüfter- und Förderschnecken-Geräusche."
+      },
+      "active_mode": {
+        "name": "Active Mode",
+        "description": "Herstellerspezifische Active-Mode-Kennzeichnung des Ofens (Parameter 35)."
+      },
+      "chronostat": {
+        "name": "Chronostat",
+        "description": "Wöchentlicher Timer / Chronothermostat des Ofens."
+      },
+      "sound_effects": {
+        "name": "Sound Effects",
+        "description": "Piepton und Soundeffekte des Ofens."
+      }
+    },
+    "select": {
+      "fan_state": {
+        "name": "Lüftermodus",
+        "description": "Abgaslüfter-Stufe (1-5), Auto oder Aus."
+      },
+      "ducted_fan1": {
+        "name": "Kanal Lüfter 1",
+        "description": "Stufe des kanalgebundenen Luft-Lüfters 1."
+      },
+      "ducted_fan2": {
+        "name": "Kanal Lüfter 2",
+        "description": "Stufe des kanalgebundenen Luft-Lüfters 2."
+      },
+      "profile": {
+        "name": "Profil",
+        "description": "Vom Ofen verwendetes Verbrennungsprofil."
+      },
+      "control_mode": {
+        "name": "Regelmodus",
+        "description": "Manuell = feste Brennstufe; Automatik = Thermostatregelung."
+      }
+    },
+    "number": {
+      "temperature_setpoint": {
+        "name": "Temperatursollwert",
+        "description": "Ziel-Raumtemperatur im Thermostat-Modus (Automatik)."
+      },
+      "boiler_setpoint": {
+        "name": "Kesselsollwert",
+        "description": "Zieltemperatur des Heizkreises / Kessels."
+      },
+      "power_level": {
+        "name": "Brennstufe",
+        "description": "Feste Brennstufe 1-5 im manuellen Modus."
+      },
+      "pellet_hopper_capacity": {
+        "name": "Pelletsbehälter-Kapazität",
+        "description": "Nutzbare Pelletsbehälter-Kapazität für die Füllstandsverfolgung (kg)."
+      },
+      "pellet_refill_amount": {
+        "name": "Pelletsnachfüllmenge",
+        "description": "Standardmenge pro erfasster Nachfüllung (kg)."
+      }
+    },
+    "button": {
+      "refill_pellets": {
+        "name": "Pellets nachfüllen",
+        "description": "Erfasst, dass Pellets in den Behälter nachgefüllt wurden."
+      },
+      "clear_pellet_empty": {
+        "name": "Pelletsbehälter nicht leer",
+        "description": "Hebt eine fälschliche Leer-Meldung auf und stellt den Füllstand wieder her."
+      }
+    },
+    "binary_sensor": {
+      "connected": {
+        "name": "Ofen verbunden",
+        "description": "WebSocket-Verbindung zum Ofen ist aktiv."
+      },
+      "power": {
+        "name": "Ofen an",
+        "description": "Ofen brennt gerade."
+      },
+      "diagnostics": {
+        "name": "Diagnosemodus",
+        "description": "Ofen befindet sich im Diagnosemodus."
+      },
+      "pellet_empty": {
+        "name": "Pelletsbehälter leer",
+        "description": "Pelletsbehälter als leer erkannt (Hungersignal oder Flammenfehler)."
+      },
+      "stove_released": {
+        "name": "Ofen freigegeben",
+        "description": "HA hat den Ofen-WebSocket an eine externe Steuerung abgegeben (z. B. das Wanddisplay im Direktmodus)."
+      }
+    }
+  }
+}

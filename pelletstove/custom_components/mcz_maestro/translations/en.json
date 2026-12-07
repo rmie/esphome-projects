@@ -29,5 +29,109 @@
         }
       }
     }
+  },
+  "entity": {
+    "switch": {
+      "power": {
+        "name": "Power",
+        "description": "Turn the stove on or off."
+      },
+      "eco_mode": {
+        "name": "Eco Mode",
+        "description": "Eco mode — lowers combustion temperature to save pellets."
+      },
+      "silent_mode": {
+        "name": "Silent Mode",
+        "description": "Reduces fan and feed-motor noise."
+      },
+      "active_mode": {
+        "name": "Active Mode",
+        "description": "Manufacturer-specific active-mode flag reported by the stove (parameter 35)."
+      },
+      "chronostat": {
+        "name": "Chronostat",
+        "description": "Stove weekly timer / chronothermostat program."
+      },
+      "sound_effects": {
+        "name": "Sound Effects",
+        "description": "Stove beeper and sound effects."
+      }
+    },
+    "select": {
+      "fan_state": {
+        "name": "Fan Mode",
+        "description": "Exhaust fan speed (1-5), Auto, or Off."
+      },
+      "ducted_fan1": {
+        "name": "Ducted Fan 1",
+        "description": "Speed of ducted air fan 1."
+      },
+      "ducted_fan2": {
+        "name": "Ducted Fan 2",
+        "description": "Speed of ducted air fan 2."
+      },
+      "profile": {
+        "name": "Profile",
+        "description": "Combustion profile used by the stove."
+      },
+      "control_mode": {
+        "name": "Control Mode",
+        "description": "Manual = fixed power level; Automatic = thermostat control."
+      }
+    },
+    "number": {
+      "temperature_setpoint": {
+        "name": "Temperature Setpoint",
+        "description": "Target room temperature in thermostat (automatic) mode."
+      },
+      "boiler_setpoint": {
+        "name": "Boiler Setpoint",
+        "description": "Target boiler / heating-circuit temperature."
+      },
+      "power_level": {
+        "name": "Power Level",
+        "description": "Fixed burn power level 1-5 in manual mode."
+      },
+      "pellet_hopper_capacity": {
+        "name": "Pellet Hopper Capacity",
+        "description": "Usable pellet hopper capacity used for fill-level tracking (kg)."
+      },
+      "pellet_refill_amount": {
+        "name": "Pellet Refill Amount",
+        "description": "Default pellet amount recorded per refill (kg)."
+      }
+    },
+    "button": {
+      "refill_pellets": {
+        "name": "Refill Pellets",
+        "description": "Record that pellets were added to the hopper."
+      },
+      "clear_pellet_empty": {
+        "name": "Pellet Hopper Not Empty",
+        "description": "Clear a false empty-hopper detection and restore the fill estimate."
+      }
+    },
+    "binary_sensor": {
+      "connected": {
+        "name": "Stove Connected",
+        "description": "WebSocket connection to the stove is up."
+      },
+      "power": {
+        "name": "Stove On",
+        "description": "Stove is currently burning."
+      },
+      "diagnostics": {
+        "name": "Diagnostics Mode",
+        "description": "Stove is in diagnostics mode."
+      },
+      "pellet_empty": {
+        "name": "Pellet Hopper Empty",
+        "description": "Pellet hopper detected empty (starvation or flame error)."
+      },
+      "stove_released": {
+        "name": "Stove Released",
+        "description": "HA released the stove WebSocket to an external controller (e.g. the wall display in direct mode)."
+      }
+    }
   }
 }
