@@ -164,24 +164,37 @@ const char *MaestroComponent::stove_state_text() const {
     return "UNKNOWN";
   switch (this->state_.stove_state) {
     case 0: return "Off";
-    case 1: return "Ignition";
-    case 2: return "Startup";
-    case 3: return "Startup (copy)";
-    case 4: return "Normal";
-    case 5: return "Normal (copy)";
-    case 7: return "Cleaning";
-    case 10: return "Ignition (timer)";
-    case 14: return "Ignition (post purge)";
-    case 30: return "Hot";
-    case 34: return "Hot (timer)";
-    case 40: return "Off cleaning";
-    case 48: return "Hot (timer)";
-    case 62: return "Extinguishing";
-    case 69: return "Extinguishing";
-    case 115: return "Safety thermostat";
-    case 120: return "Service";
-    case 128: return "Firmware update";
-    default: return "Unknown";
+    case 1: return "Checking hot or cold";
+    case 2: return "Cleaning cold";
+    case 3: return "Loading pellets cold";
+    case 4: return "Start 1 cold";
+    case 5: return "Start 2 cold";
+    case 6: return "Cleaning hot";
+    case 7: return "Loading pellets hot";
+    case 8: return "Start 1 hot";
+    case 9: return "Start 2 hot";
+    case 10: return "Stabilising";
+    case 11: return "Power 1";
+    case 12: return "Power 2";
+    case 13: return "Power 3";
+    case 14: return "Power 4";
+    case 15: return "Power 5";
+    case 30: return "Diagnostics";
+    case 31: return "On";
+    case 40: return "Extinguishing";
+    case 41: return "Cooling";
+    case 42: return "Cleaning low";
+    case 43: return "Cleaning high";
+    case 44: return "Unlocking screw";
+    case 45: return "Auto eco";
+    case 46: return "Standby";
+    case 48: return "Diagnostics";
+    case 49: return "Loading auger";
+    case 69: return "Waiting for security alarms";
+    default:
+      if (this->state_.stove_state >= 50 && this->state_.stove_state <= 68)
+        return "Error";
+      return "Unknown";
   }
 }
 
@@ -359,38 +372,42 @@ float MaestroComponent::parse_temp_field(const std::vector<std::string> &fields,
 
 void MaestroComponent::parse_info_frame(const std::string &message) {
   auto fields = this->split(message, '|');
-  if (fields.size() < 62)
+  if (fields.size() < 31)
     return;
 
   this->state_.valid = true;
-  this->state_.stove_state = static_cast<uint8_t>(this->parse_hex_field(fields, 11));
-  this->state_.control_mode = static_cast<int16_t>(this->parse_hex_field(fields, 12));
-  this->state_.fume_fan_rpm = static_cast<uint16_t>(this->parse_hex_field(fields, 14));
-  this->state_.worm_rpm = static_cast<uint16_t>(this->parse_hex_field(fields, 20));
-  this->state_.boiler_temperature = this->parse_temp_field(fields, 24);
-  this->state_.ambient_temperature = this->parse_temp_field(fields, 25);
-  this->state_.fume_temperature = this->parse_temp_field(fields, 27);
-  this->state_.puffer_temperature = this->parse_temp_field(fields, 33);
-  int power_on_off = static_cast<int>(this->parse_hex_field(fields, 36));
-  this->state_.temperature_setpoint = this->parse_temp_field(fields, 42);
-  this->state_.eco_mode = this->parse_hex_field(fields, 44) == 1;
-  int fan_state = static_cast<int>(this->parse_hex_field(fields, 45));
-  this->state_.fan_mode = fan_state >= 0 ? static_cast<int16_t>(fan_state) : -1;
-  this->state_.return_temperature = this->parse_temp_field(fields, 55);
-  this->state_.pump_pwm = static_cast<uint16_t>(this->parse_hex_field(fields, 60));
+  this->state_.stove_state = static_cast<uint8_t>(this->parse_hex_field(fields, 1));
+  this->state_.fan_mode = static_cast<int16_t>(this->parse_hex_field(fields, 2));
+  this->state_.fume_fan_rpm = static_cast<uint16_t>(this->parse_hex_field(fields, 12));
+  this->state_.worm_rpm = static_cast<uint16_t>(this->parse_hex_field(fields, 14));
+  this->state_.pump_pwm = static_cast<uint16_t>(this->parse_hex_field(fields, 16));
+  this->state_.ambient_temperature = this->parse_temp_field(fields, 6);
+  this->state_.puffer_temperature = this->parse_temp_field(fields, 7);
+  this->state_.boiler_temperature = this->parse_temp_field(fields, 8);
+  this->state_.control_mode = static_cast<int16_t>(this->parse_hex_field(fields, 22));
+  this->state_.eco_mode = this->parse_hex_field(fields, 23) == 1;
+  this->state_.temperature_setpoint = this->parse_temp_field(fields, 26);
 
-  int stove_state = this->state_.stove_state;
-  this->state_.power = (stove_state == 1 || stove_state == 2 || stove_state == 3 || stove_state == 4 ||
-                        stove_state == 5 || stove_state == 7 || stove_state == 10 || stove_state == 14 ||
-                        stove_state == 30 || stove_state == 34 || stove_state == 48 || stove_state == 62 ||
-                        stove_state == 69);
-  if (power_on_off == 0 || power_on_off == 40)
-    this->state_.power = power_on_off == 0;
+  // Fume_Temperature (idx 5) is sent as a plain int, not half-degrees
+  long fume_temp = this->parse_hex_field(fields, 5);
+  this->state_.fume_temperature = fume_temp >= 0 ? static_cast<float>(fume_temp) : 0.0f;
 
-  long power_level = this->parse_hex_field(fields, 10);
+  static const uint8_t on_states[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+                                      14, 15, 31, 40, 41, 42, 43};
+  this->state_.power = false;
+  for (uint8_t s : on_states) {
+    if (this->state_.stove_state == s) {
+      this->state_.power = true;
+      break;
+    }
+  }
+
+  long power_level = this->parse_hex_field(fields, 29);
   if (power_level >= 11 && power_level <= 15)
     power_level -= 10;
   this->state_.power_level = power_level >= 1 && power_level <= 5 ? static_cast<uint8_t>(power_level) : 0;
+
+  this->state_.return_temperature = this->parse_temp_field(fields, 59);
 }
 
 void MaestroComponent::enqueue_command(const std::string &command) {
@@ -414,8 +431,8 @@ void MaestroComponent::send_get_info() { this->enqueue_command("C|RecuperoInfo")
 
 void MaestroComponent::write_param(const char *name, int value) {
   static const std::pair<const char *, int> cmd_ids[] = {
-    {"Power", 1}, {"Power_Level", 12}, {"Temperature_Setpoint", 17},
-    {"Control_Mode", 19}, {"Fan_State", 22}, {"Eco_Mode", 23},
+    {"Power", 34}, {"Power_Level", 36}, {"Temperature_Setpoint", 42},
+    {"Control_Mode", 40}, {"Fan_State", 37}, {"Eco_Mode", 41},
   };
   for (const auto &entry : cmd_ids) {
     if (strcmp(name, entry.first) == 0) {
