@@ -141,9 +141,17 @@ If you run `git daemon` on your development PC (same loop as `esphome-local-dev`
 ### Binary Sensors
 | Entity | Description |
 |---|---|
+| `binary_sensor.mcz_stove_connected` | WebSocket link to the stove is up |
+| `binary_sensor.mcz_stove_released` | Stove socket is released to the wall display (see handoff below) |
 | `binary_sensor.mcz_stove_on` | True when stove flame is active |
 | `binary_sensor.mcz_diagnostics_mode` | True when in diagnostics mode |
 | `binary_sensor.mcz_pellet_hopper_empty` | True when hopper is flagged empty (refill needed) |
+
+### Services
+| Service | Description |
+|---|---|
+| `mcz_maestro.release_stove` | Close the HA WebSocket so the display can take over (`ws://192.168.120.1:81` allows one client only). Persists across HA restarts. |
+| `mcz_maestro.resume_stove` | Reconnect the HA WebSocket after the display hands control back. |
 
 ## Pellet Tracking Model
 
@@ -203,10 +211,35 @@ The display's `display-livingroom.yaml` already references:
 - `number.pelletstove_power_level` → `number.mcz_power_level`
 - `switch.pelletstove_power` → `switch.mcz_power` (currently mapped to wrong entity in existing yaml)
 
+## Direct-mode wall display (HA fallback)
+
+The stove only allows **one WebSocket client at a time**. The wall display
+(`display-livingroom.yaml` / `pelletstove/display.yaml`) can therefore take
+over the stove socket when HA is unavailable:
+
+1. The display's ESP32 joins the stove hotspot `MCZ-01AA48FACEFC94`
+   (priority 75, static IP `192.168.120.102`; the test board uses `.101`).
+   HA reaches it via `wlan1` at `192.168.120.100` — its native API keeps
+   working, so HA entities stay live while the display owns the stove.
+2. The `mcz_maestro` ESPHome component (`components/mcz_maestro`) connects
+   to `ws://192.168.120.1:81` and exposes link modes `HA` / `DIRECT` /
+   `OFFLINE` via `sensor.<display>_mcz_link_mode`.
+3. The automation in `mcz_link_handoff.yaml` watches that sensor and calls
+   `mcz_maestro.release_stove` / `resume_stove` so ownership transfers
+   cleanly. Copy it into your HA `automations.yaml` (or recreate it in the
+   UI).
+4. In DIRECT mode the display talks to the stove directly (power, power
+   level, setpoint, fan, control mode, eco) and mirrors telemetry locally;
+   HA-side pellet tracking (hopper level, time remaining) freezes at its
+   last values. When the display returns to HA mode, everything resumes.
+
+Stove-AP quirks required in the display config: `network.enable_ipv6: false`
+and `wifi.power_save_mode: "none"` — without them the link flaps.
+
 ## Notes
 
-- The stove only allows **one WebSocket client at a time**. When this integration
-  is connected, no other client (vendor app, maestrogateway) can connect simultaneously.
-- The integration reconnects automatically if the WebSocket drops.
-- In a future phase, the ESPHome display can be extended to switch WiFi to the stove's
-  hotspot when HA is unreachable, talking the same protocol directly.
+- The integration reconnects automatically if the WebSocket drops, except
+  while `binary_sensor.mcz_stove_released` is on.
+- Debug: `WS rx`/`WS tx` frame logging in `components/mcz_maestro` is at DEBUG
+  level — raise the device log level temporarily if stove-link debugging is
+  needed.
