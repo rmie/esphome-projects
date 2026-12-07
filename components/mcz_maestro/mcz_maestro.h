@@ -331,7 +331,7 @@ void MaestroComponent::ws_event_handler(void *arg, esp_event_base_t base, int32_
 
 void MaestroComponent::handle_ws_data(esp_websocket_event_data_t *data) {
   std::string message(reinterpret_cast<const char *>(data->data_ptr), data->data_len);
-  ESP_LOGI(TAG, "WS rx %u bytes: %.120s", static_cast<unsigned int>(data->data_len), message.c_str());
+  ESP_LOGD(TAG, "WS rx %u bytes: %.120s", static_cast<unsigned int>(data->data_len), message.c_str());
   if (message.rfind("01|", 0) == 0) {
     this->parse_info_frame(message);
   }
