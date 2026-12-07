@@ -101,7 +101,8 @@ class MaestroComponent : public Component {
   static void ws_event_handler(void *arg, esp_event_base_t base, int32_t event_id, void *event_data);
 
  private:
-  bool on_stove_wifi();
+  bool on_wifi();
+  bool on_stove_net();
   void update_link();
 
   void update_ws_client();
@@ -143,6 +144,8 @@ class MaestroComponent : public Component {
   bool release_pending_ = false;
   uint32_t release_pending_since_ms_ = 0;
   bool resume_requested_ = false;
+  uint32_t ha_down_since_ms_ = 0;
+  uint32_t ha_up_since_ms_ = 0;
 
   LinkMode link_mode_ = LINK_HA;
   LinkMode offline_restore_mode_ = LINK_HA;
@@ -219,18 +222,36 @@ void MaestroComponent::loop() {
   this->update_ha_api();
 }
 
-bool MaestroComponent::on_stove_wifi() {
+bool MaestroComponent::on_wifi() {
   auto *wifi = wifi::global_wifi_component;
   return wifi != nullptr && wifi->is_connected();
 }
 
+bool MaestroComponent::on_stove_net() {
+  auto *wifi = wifi::global_wifi_component;
+  return wifi != nullptr && wifi->is_connected() && wifi->sta_ip.isSet() &&
+         wifi->sta_ip[0] == 192 && wifi->sta_ip[1] == 168 && wifi->sta_ip[2] == 120;
+}
+
 void MaestroComponent::update_link() {
-  if (!this->on_stove_wifi()) {
+  if (!this->on_wifi()) {
     if (this->link_mode_ != LINK_OFFLINE) {
       ESP_LOGW(TAG, "WiFi disconnected");
       this->stop_ws_client();
       this->offline_restore_mode_ = this->link_mode_;
       this->link_mode_ = LINK_OFFLINE;
+    }
+    return;
+  }
+
+  if (!this->on_stove_net()) {
+    // Connected, but not on the stove subnet: direct control is impossible.
+    if (this->link_mode_ == LINK_OFFLINE)
+      this->link_mode_ = this->offline_restore_mode_;
+    if (this->link_mode_ == LINK_DIRECT) {
+      ESP_LOGW(TAG, "Left stove subnet, returning to HA mode");
+      this->stop_ws_client();
+      this->link_mode_ = LINK_HA;
     }
     return;
   }
@@ -267,6 +288,34 @@ void MaestroComponent::update_link() {
     this->resume_requested_ = false;
   }
 
+  // HA-priority arbitration: HA keeps the stove socket whenever it is
+  // reachable. DIRECT is only a fallback for HA outages.
+  if (this->ha_api_enabled()) {
+    if (this->link_mode_ == LINK_HA && !this->ha_api_reachable_) {
+      if (this->ha_down_since_ms_ == 0) {
+        this->ha_down_since_ms_ = millis();
+      } else if (millis() - this->ha_down_since_ms_ > 60000) {
+        ESP_LOGW(TAG, "HA API unreachable for 60s, taking over");
+        this->ha_down_since_ms_ = 0;
+        this->link_mode_ = LINK_DIRECT;
+      }
+    } else {
+      this->ha_down_since_ms_ = 0;
+    }
+
+    if (this->link_mode_ == LINK_DIRECT && this->ha_api_reachable_) {
+      if (this->ha_up_since_ms_ == 0) {
+        this->ha_up_since_ms_ = millis();
+      } else if (millis() - this->ha_up_since_ms_ > 30000) {
+        ESP_LOGW(TAG, "HA API reachable again, yielding to HA");
+        this->ha_up_since_ms_ = 0;
+        this->link_mode_ = LINK_HA;
+      }
+    } else {
+      this->ha_up_since_ms_ = 0;
+    }
+  }
+
   if (this->link_mode_ == LINK_HA && this->auto_takeover_ && this->ha_connected_ != nullptr) {
     if (!this->ha_connected_->state) {
       if (this->takeover_since_ms_ == 0)
@@ -286,7 +335,7 @@ void MaestroComponent::update_link() {
 }
 
 void MaestroComponent::update_ws_client() {
-  bool should_run = this->link_mode_ == LINK_DIRECT && this->on_stove_wifi() && !this->release_pending_;
+  bool should_run = this->link_mode_ == LINK_DIRECT && this->on_stove_net() && !this->release_pending_;
   if (should_run && this->ws_client_ == nullptr) {
     this->start_ws_client();
   } else if (!should_run && this->ws_client_ != nullptr) {
@@ -488,6 +537,11 @@ void MaestroComponent::set_eco_mode(bool on) { this->write_param("Eco_Mode", on 
 void MaestroComponent::update_ha_api() {
   if (this->ha_api_host_.empty() || this->ha_token_.empty())
     return;
+  // The HA API address is only routable from the stove subnet.
+  if (!this->on_stove_net()) {
+    this->ha_api_reachable_ = false;
+    return;
+  }
   if (millis() - this->last_ha_poll_ms_ < this->ha_poll_interval_ms_)
     return;
   this->last_ha_poll_ms_ = millis();
