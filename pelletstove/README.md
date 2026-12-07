@@ -166,13 +166,17 @@ Two signals flag `binary_sensor.mcz_pellet_hopper_empty` and fire the
 `mcz_maestro_pellet_empty` event (usable in automations):
 
 1. **Fume starvation** — fume temperature stays >10 °C below its learned
-   per-power-level baseline for >10 min while feed RPM and power level are
-   constant. The downward baseline update is gated so starvation cannot poison
-   the baseline.
-2. **Flame errors** — transition from a power state into error A01/A02
-   (ignition failed / no flame).
+   baseline *for the current feed-rate band* (worm-wheel RPM ÷ 25) for >10 min
+   while RPM stays constant (±15%). Keying by feed rate rather than configured
+   power level prevents eco/thermostat modulation — which lowers RPM and fume
+   together — from looking like starvation. The downward baseline update is
+   gated so starvation cannot poison the baseline.
+2. **Flame errors** — error A01/A02 (ignition failed / no flame) persisting
+   >2 min within 30 min of actual burning.
 
-Detection latches until the next refill. Example automation:
+Detection latches until the next refill — or until `button.mcz_pellet_hopper_not_empty`
+is pressed after a false positive, which reclassifies the dry-spin rotations
+back into consumption and restores the hopper estimate. Example automation:
 
 ```yaml
 automation:

@@ -45,15 +45,20 @@ HOPPER_CAPACITY_MAX_KG = 30.0
 KG_EWMA_ALPHA = 0.3
 MIN_CLEAN_CYCLE_ROTATIONS = 1000.0
 
-# Fume-temperature starvation detector. Per-power-level EMA baseline of fume
-# temperature; starvation = sustained deficit below baseline while feed RPM
-# and power level stay constant.
+# Fume-temperature starvation detector. Per-feed-rate (RPM band) EMA baseline
+# of fume temperature; starvation = sustained deficit below baseline while
+# feed RPM stays constant.
 FUME_BASELINE_ALPHA = 0.03          # EMA weight per sample (~15s poll)
 FUME_BASELINE_DOWN_BAND_C = 8.0     # downward baseline updates blocked beyond this
 FUME_MIN_BURN_TEMP_C = 60.0         # don't seed a baseline below this
 STARVATION_DEFICIT_C = 10.0         # fume must be this far below baseline
 STARVATION_CONFIRM_S = 600.0        # deficit must persist this long
 MIN_FEED_RPM = 50.0
+RPM_BAND_WIDTH = 25.0               # worm-wheel RPM band per fume baseline
+RPM_STABILITY_PCT = 0.15            # max RPM spread allowed over confirm window
+RPM_SAMPLE_WINDOW_S = 900.0         # retention for RPM stability samples
+FLAME_ERROR_CONFIRM_S = 120.0       # error state must persist this long
+BURN_RECENT_S = 1800.0              # error only counts within 30 min of burning
 
 # Stove states meaning "actively burning at a power level"
 POWER_STATES = range(11, 16)
@@ -108,10 +113,16 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self.empty_detected_at: str | None = None
         self.last_empty_detected_at: str | None = None
         self._starvation_since: float | None = None
-        self._last_detect_power_level: int | None = None
+        self._flame_error_since: float | None = None
+        self._last_power_state_at: float | None = None
+        self._kg_at_empty_flag: float = 0.0
+        # Fume baseline per worm-wheel RPM band (feed rate), not power level —
+        # fume temp tracks actual feed, which eco/modulation decouples from the
+        # configured power level.
         self._fume_baselines: dict[int, float] = {}
+        self._last_detect_band: int | None = None
+        self._rpm_samples: deque[tuple[float, float]] = deque()
         self._last_clean_refill: dict[str, float] | None = None
-        self._last_power_state: int | None = None
 
         self.last_refill: str | None = None
         self._last_active_burn_rate_kg_h: float = DEFAULT_NOMINAL_BURN_RATE
@@ -168,7 +179,10 @@ class MaestroCoordinator(DataUpdateCoordinator):
             self.empty_detected_at = stored_data.get("empty_detected_at")
             self.last_empty_detected_at = stored_data.get("last_empty_detected_at")
             self._last_clean_refill = stored_data.get("last_clean_refill")
-            baselines = stored_data.get("fume_baselines") or {}
+            # fume_baselines (power-level keyed) was replaced by
+            # fume_band_baselines (RPM-band keyed); old data is ignored and
+            # relearned within the first burn.
+            baselines = stored_data.get("fume_band_baselines") or {}
             self._fume_baselines = {int(k): float(v) for k, v in baselines.items()}
         else:
             # Schema v1: rotations_since_refill + bag_capacity (rotations per 15kg bag)
@@ -214,7 +228,7 @@ class MaestroCoordinator(DataUpdateCoordinator):
                 "last_empty_detected_at": self.last_empty_detected_at,
                 "last_refill": self.last_refill,
                 "last_clean_refill": self._last_clean_refill,
-                "fume_baselines": {str(k): round(v, 2) for k, v in self._fume_baselines.items()},
+                "fume_band_baselines": {str(k): round(v, 2) for k, v in self._fume_baselines.items()},
                 "last_active_burn_rate": round(self._last_active_burn_rate_kg_h, 3),
             }
         )
@@ -268,6 +282,9 @@ class MaestroCoordinator(DataUpdateCoordinator):
             self._last_clean_refill = None
 
         self.pellet_empty = False
+        self.empty_detected_at = None
+        self._kg_at_empty_flag = 0.0
+        self._flame_error_since = None
         self.fed_rotations_since_refill = 0.0
         self.dry_rotations_since_refill = 0.0
         self.last_refill = datetime.now(timezone.utc).isoformat()
@@ -276,6 +293,39 @@ class MaestroCoordinator(DataUpdateCoordinator):
             "Pellet refill recorded: +%.1f kg (effective %.1f), hopper now %.1f kg",
             amount, effective_added, self.pellets_kg_in_hopper,
         )
+        if self.data:
+            self._inject_pellet_metrics(self.data)
+            self.async_set_updated_data(dict(self.data))
+
+    async def async_clear_pellet_empty(self) -> None:
+        """Clear the empty flag after a false positive.
+
+        Reclassifies rotations counted as dry spin back into pellet delivery
+        and restores the hopper estimate from its value at detection time.
+        Only use when the stove kept burning normally — if the hopper really
+        was empty, record a refill instead.
+        """
+        if not self.pellet_empty:
+            return
+        dry_rot = self.dry_rotations_since_refill
+        dry_kg = dry_rot * self.kg_per_rotation
+        self.fed_rotations += dry_rot
+        self.fed_rotations_since_refill += dry_rot
+        self.total_pellets_kg += dry_kg
+        self.pellets_kg_in_hopper = min(
+            self.hopper_capacity_kg,
+            max(0.0, self._kg_at_empty_flag - dry_kg),
+        )
+        self.dry_rotations_since_refill = 0.0
+        self.pellet_empty = False
+        self.empty_detected_at = None
+        self._starvation_since = None
+        self._flame_error_since = None
+        _LOGGER.info(
+            "Pellet empty flag cleared: restored %.1f kg, reclassified %.0f rotations",
+            self.pellets_kg_in_hopper, dry_rot,
+        )
+        await self._async_save_pellet_data()
         if self.data:
             self._inject_pellet_metrics(self.data)
             self.async_set_updated_data(dict(self.data))
@@ -419,20 +469,33 @@ class MaestroCoordinator(DataUpdateCoordinator):
 
         self._last_rpm_time = now
 
-        # Detect flame-error transitions while burning (secondary empty signal)
+        # Flame-error detection: a sustained A01/A02 shortly after burning
+        # suggests the fire went out — possible empty hopper. The error must
+        # persist so transient flame flickers don't latch a false positive,
+        # and it must follow actual burning so cold-start ignition failures
+        # (full hopper) don't count either.
         raw_state = state.get("Stove_State")
         try:
             stove_state = int(raw_state) if raw_state is not None else 0
         except (ValueError, TypeError):
             stove_state = 0
+        recently_burning = (
+            self._last_power_state_at is not None
+            and now - self._last_power_state_at <= BURN_RECENT_S
+        )
         if (
-            self._last_power_state in POWER_STATES
-            and stove_state in FLAME_ERROR_STATES
+            stove_state in FLAME_ERROR_STATES
+            and recently_burning
             and not self.pellet_empty
         ):
-            self._mark_pellet_empty("stove_error", state)
+            if self._flame_error_since is None:
+                self._flame_error_since = now
+            elif now - self._flame_error_since >= FLAME_ERROR_CONFIRM_S:
+                self._mark_pellet_empty("stove_error", state)
+        else:
+            self._flame_error_since = None
         if stove_state in POWER_STATES:
-            self._last_power_state = stove_state
+            self._last_power_state_at = now
 
         # Only accumulate rate history while actively feeding pellets
         if (11 <= stove_state <= 15) and ((rpm or 0) > 0) and not self.pellet_empty:
@@ -453,68 +516,84 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self.async_set_updated_data(state)
 
     def _update_starvation_detection(self, state: dict, now: float) -> None:
-        """Detect pellet starvation: fume temp falls below the per-power-level
-        baseline while feed RPM and power level remain constant."""
+        """Detect pellet starvation: fume temp falls below the baseline learned
+        for the current feed-rate (RPM) band while RPM stays constant.
+
+        The baseline is keyed by worm-wheel RPM rather than configured power
+        level: eco/thermostat modulation lowers both RPM and fume together at
+        an unchanged power level, which must not look like starvation. Only a
+        sustained fume deficit at a *steady* feed rate indicates an empty
+        hopper (the motor keeps spinning on an empty auger).
+        """
         raw_state = state.get("Stove_State")
         try:
             stove_state = int(raw_state) if raw_state is not None else 0
         except (ValueError, TypeError):
+            self._rpm_samples.clear()
             return
 
         rpm = state.get("RPM_WormWheel_Live") or 0
         fume = state.get("Fume_Temperature")
-        power_level = state.get("Power_Level")
 
         feeding = (
             stove_state in POWER_STATES
             and rpm > MIN_FEED_RPM
-            and power_level is not None
             and fume is not None
         )
         if not feeding:
             self._starvation_since = None
+            self._last_detect_band = None
+            self._rpm_samples.clear()
             return
 
-        try:
-            pl = int(power_level)
-        except (ValueError, TypeError):
-            self._starvation_since = None
-            return
-        if not 1 <= pl <= 5:
-            self._starvation_since = None
-            return
+        self._rpm_samples.append((now, float(rpm)))
+        cutoff = now - RPM_SAMPLE_WINDOW_S
+        while self._rpm_samples and self._rpm_samples[0][0] < cutoff:
+            self._rpm_samples.popleft()
 
-        # Power-level change resets deficit accumulation
-        if pl != self._last_detect_power_level:
-            self._last_detect_power_level = pl
+        band = int(float(rpm) // RPM_BAND_WIDTH)
+        if band != self._last_detect_band:
+            self._last_detect_band = band
             self._starvation_since = None
 
-        baseline = self._fume_baselines.get(pl)
+        baseline = self._fume_baselines.get(band)
         if baseline is None:
             # Seed baseline once burning hot enough
             if fume >= FUME_MIN_BURN_TEMP_C:
-                self._fume_baselines[pl] = float(fume)
+                self._fume_baselines[band] = float(fume)
                 baseline = float(fume)
             else:
                 return
-        else:
-            # Asymmetric EMA: upward updates always allowed (power bumps, ramp-up),
-            # downward updates blocked beyond a band so starvation can't poison baseline
-            if fume >= baseline - FUME_BASELINE_DOWN_BAND_C:
-                self._fume_baselines[pl] = baseline + FUME_BASELINE_ALPHA * (fume - baseline)
-                baseline = self._fume_baselines[pl]
+        elif fume >= baseline - FUME_BASELINE_DOWN_BAND_C:
+            # Asymmetric EMA: upward updates always allowed (ramp-up), downward
+            # updates blocked beyond a band so starvation can't poison baseline
+            self._fume_baselines[band] = baseline + FUME_BASELINE_ALPHA * (fume - baseline)
+            baseline = self._fume_baselines[band]
 
-        deficit = baseline - fume
-        if deficit >= STARVATION_DEFICIT_C:
-            if self._starvation_since is None:
-                self._starvation_since = now
-            elif (
-                now - self._starvation_since >= STARVATION_CONFIRM_S
-                and not self.pellet_empty
-            ):
-                self._mark_pellet_empty("fume_starvation", state)
-        else:
+        if baseline - fume < STARVATION_DEFICIT_C:
             self._starvation_since = None
+            return
+
+        # Deficit present — only accumulate while feed RPM is steady over the
+        # confirm window. A moving RPM means normal modulation, not starvation.
+        window_start = now - STARVATION_CONFIRM_S
+        window = [r for t, r in self._rpm_samples if t >= window_start]
+        rpm_stable = (
+            len(window) >= 3
+            and (max(window) - min(window))
+            <= RPM_STABILITY_PCT * (sum(window) / len(window))
+        )
+        if not rpm_stable:
+            self._starvation_since = None
+            return
+
+        if self._starvation_since is None:
+            self._starvation_since = now
+        elif (
+            now - self._starvation_since >= STARVATION_CONFIRM_S
+            and not self.pellet_empty
+        ):
+            self._mark_pellet_empty("fume_starvation", state)
 
     def _mark_pellet_empty(self, reason: str, state: dict) -> None:
         """Latch the hopper-empty flag, freeze consumption accounting, notify."""
@@ -522,8 +601,10 @@ class MaestroCoordinator(DataUpdateCoordinator):
         now_iso = datetime.now(timezone.utc).isoformat()
         self.empty_detected_at = now_iso
         self.last_empty_detected_at = now_iso
+        self._kg_at_empty_flag = self.pellets_kg_in_hopper
         self.pellets_kg_in_hopper = 0.0
         self._starvation_since = None
+        self._flame_error_since = None
 
         _LOGGER.warning(
             "Pellet hopper empty detected (%s): fume=%.1f, power_level=%s, rpm=%s",

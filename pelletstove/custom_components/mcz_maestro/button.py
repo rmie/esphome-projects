@@ -24,6 +24,11 @@ BUTTON_DESCRIPTIONS: tuple[MaestroButtonDescription, ...] = (
         name="Refill Pellets",
         icon="mdi:package-variant-closed-plus",
     ),
+    MaestroButtonDescription(
+        key="clear_pellet_empty",
+        name="Pellet Hopper Not Empty",
+        icon="mdi:fire-check",
+    ),
 )
 
 
@@ -51,6 +56,8 @@ class MaestroButton(MaestroEntity, ButtonEntity):
         self._attr_name = description.name
 
     async def async_press(self) -> None:
-        """Handle button press: record pellet refill using configured amount."""
+        """Handle button press."""
         if self._key == "refill_pellets":
             await self.coordinator.async_refill_pellets()
+        elif self._key == "clear_pellet_empty":
+            await self.coordinator.async_clear_pellet_empty()
