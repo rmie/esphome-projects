@@ -318,6 +318,7 @@ void MaestroComponent::ws_event_handler(void *arg, esp_event_base_t base, int32_
 
 void MaestroComponent::handle_ws_data(esp_websocket_event_data_t *data) {
   std::string message(reinterpret_cast<const char *>(data->data_ptr), data->data_len);
+  ESP_LOGI(TAG, "WS rx %u bytes: %.120s", static_cast<unsigned int>(data->data_len), message.c_str());
   if (message.rfind("01|", 0) == 0) {
     this->parse_info_frame(message);
   }
@@ -401,6 +402,7 @@ void MaestroComponent::drain_commands() {
     std::string command = this->commands_.front();
     this->commands_.pop();
     if (this->ws_client_ != nullptr && this->ws_connected_) {
+      ESP_LOGD(TAG, "WS tx: %s", command.c_str());
       int len = esp_websocket_client_send_text(this->ws_client_, command.c_str(), command.size(), portMAX_DELAY);
       if (len < 0)
         ESP_LOGW(TAG, "Failed to send command: %s", command.c_str());
