@@ -227,8 +227,14 @@ over the stove socket when HA is unavailable:
 3. The automation in `mcz_link_handoff.yaml` watches that sensor and calls
    `mcz_maestro.release_stove` / `resume_stove` so ownership transfers
    cleanly. Copy it into your HA `automations.yaml` (or recreate it in the
-   UI).
-4. In DIRECT mode the display talks to the stove directly (power, power
+   UI). The display also calls these services itself via the HA REST API
+   (`ha_api_*` options, needs a long-lived `ha_token` secret).
+4. **HA has priority.** While the display sits on the stove subnet it polls
+   the HA API every 5 s. Only after HA has been unreachable for 60 s does it
+   enter DIRECT mode and take the stove socket; once HA is reachable again
+   for 30 s it yields back and calls `resume_stove`. HA-side pellet tracking
+   therefore keeps running whenever HA is alive — no statistics gaps.
+5. In DIRECT mode the display talks to the stove directly (power, power
    level, setpoint, fan, control mode, eco) and mirrors telemetry locally;
    HA-side pellet tracking (hopper level, time remaining) freezes at its
    last values. When the display returns to HA mode, everything resumes.
