@@ -113,3 +113,8 @@ button:
     on_press:
       then:
         - lambda: id(mcz_stove)->set_link_mode(0);
+
+esphome:
+  on_boot:
+    - then:
+        - lambda: id(mcz_stove)->set_link_mode(1);
