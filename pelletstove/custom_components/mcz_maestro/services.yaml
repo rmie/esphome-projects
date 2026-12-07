@@ -15,3 +15,16 @@ refill_pellets:
           max: 30
           step: 0.5
           unit_of_measurement: kg
+
+release_stove:
+  name: Release stove
+  description: >-
+    Disconnect Home Assistant from the stove WebSocket so an external
+    controller (e.g. the ESPHome wall display in direct mode) can take
+    over control. The released state is persisted across HA restarts.
+
+resume_stove:
+  name: Resume stove
+  description: >-
+    Reconnect Home Assistant to the stove WebSocket and resume normal
+    integration control after a release.

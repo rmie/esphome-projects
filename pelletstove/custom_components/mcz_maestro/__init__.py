@@ -38,6 +38,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             DOMAIN, "refill_pellets", _async_refill_pellets
         )
 
+    if not hass.services.has_service(DOMAIN, "release_stove"):
+
+        async def _async_release_stove(call) -> None:
+            for coord in hass.data.get(DOMAIN, {}).values():
+                await coord.async_release_stove()
+
+        hass.services.async_register(
+            DOMAIN, "release_stove", _async_release_stove
+        )
+
+    if not hass.services.has_service(DOMAIN, "resume_stove"):
+
+        async def _async_resume_stove(call) -> None:
+            for coord in hass.data.get(DOMAIN, {}).values():
+                await coord.async_resume_stove()
+
+        hass.services.async_register(
+            DOMAIN, "resume_stove", _async_resume_stove
+        )
+
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     return True
 

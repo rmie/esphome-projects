@@ -91,6 +91,9 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self._entry = entry
         self._client: MaestroClient | None = None
         self.available = False
+        # When True the integration intentionally holds no WS connection so an
+        # external controller (e.g. the ESPHome wall display) can own the stove.
+        self._released = False
 
         # Persistent storage for pellet tracking
         self._store = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{entry.entry_id}")
@@ -136,6 +139,11 @@ class MaestroCoordinator(DataUpdateCoordinator):
         """Return True if WebSocket is actively connected."""
         return self._client.connected if self._client else False
 
+    @property
+    def stove_released(self) -> bool:
+        """Return True if the stove WS was released to an external controller."""
+        return self._released
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -146,6 +154,17 @@ class MaestroCoordinator(DataUpdateCoordinator):
         if stored_data:
             self._load_stored_data(stored_data)
 
+        if self._released:
+            _LOGGER.info("Stove is released to an external controller; not connecting")
+            return
+        self._start_client()
+        # Give the connection a moment to establish
+        await asyncio.sleep(1)
+
+    def _start_client(self) -> None:
+        """Create and start the WebSocket client (unless already running)."""
+        if self._client is not None:
+            return
         opts = self._entry.data
         self._client = MaestroClient(
             host=opts.get(CONF_HOST, DEFAULT_HOST),
@@ -157,8 +176,6 @@ class MaestroCoordinator(DataUpdateCoordinator):
             on_disconnected=self._threadsafe_on_disconnected,
         )
         self._client.start()
-        # Give the connection a moment to establish
-        await asyncio.sleep(1)
 
     def _load_stored_data(self, stored_data: dict) -> None:
         """Load persisted pellet data, migrating schema v1 (rotations/bag) to v2 (kg)."""
@@ -194,6 +211,8 @@ class MaestroCoordinator(DataUpdateCoordinator):
             self.pellets_kg_in_hopper = remaining_fraction * DEFAULT_HOPPER_CAPACITY_KG
             self.kg_per_rotation = DEFAULT_KG_PER_ROTATION
 
+        self._released = bool(stored_data.get("stove_released", False))
+
         stored_rate = stored_data.get("last_active_burn_rate")
         if stored_rate and float(stored_rate) >= MIN_ACTIVE_BURN_RATE_KG_H:
             self._last_active_burn_rate_kg_h = float(stored_rate)
@@ -209,6 +228,40 @@ class MaestroCoordinator(DataUpdateCoordinator):
         if self._client:
             await self._client.stop()
             self._client = None
+
+    # ------------------------------------------------------------------
+    # External controller handoff (release / resume the stove WS)
+    # ------------------------------------------------------------------
+
+    async def async_release_stove(self) -> None:
+        """Disconnect from the stove WebSocket so an external controller can own it.
+
+        The released flag is persisted so an HA restart does not silently
+        steal the socket back while the display is in direct mode.
+        """
+        if self._released:
+            return
+        self._released = True
+        if self._client is not None:
+            await self._client.stop()
+            self._client = None
+        self.available = False
+        self._last_rpm_time = None
+        await self._async_save_pellet_data()
+        _LOGGER.info("Stove released to external controller")
+        self.async_update_listeners()
+
+    async def async_resume_stove(self) -> None:
+        """Reconnect to the stove WebSocket and resume HA control."""
+        if not self._released:
+            return
+        self._released = False
+        self._start_client()
+        # Give the connection a moment to establish
+        await asyncio.sleep(1)
+        await self._async_save_pellet_data()
+        _LOGGER.info("Stove resumed under HA control")
+        self.async_update_listeners()
 
     async def _async_save_pellet_data(self) -> None:
         """Persist pellet counter data to disk."""
@@ -230,6 +283,7 @@ class MaestroCoordinator(DataUpdateCoordinator):
                 "last_clean_refill": self._last_clean_refill,
                 "fume_band_baselines": {str(k): round(v, 2) for k, v in self._fume_baselines.items()},
                 "last_active_burn_rate": round(self._last_active_burn_rate_kg_h, 3),
+                "stove_released": self._released,
             }
         )
 

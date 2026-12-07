@@ -118,6 +118,7 @@ class MaestroComponent : public Component {
   void write_param(const char *name, int value);
 
   void update_ha_api();
+  bool ha_api_enabled() const { return !this->ha_api_host_.empty() && !this->ha_token_.empty(); }
   bool ha_api_request(const char *method, const char *path, const char *body, std::string *response);
   bool ha_api_get_state(const char *entity_id, bool *on);
   bool ha_api_call_service(const char *domain, const char *service);
@@ -139,6 +140,9 @@ class MaestroComponent : public Component {
   binary_sensor::BinarySensor *ha_connected_ = nullptr;
   bool auto_takeover_ = false;
   uint32_t takeover_since_ms_ = 0;
+  bool release_pending_ = false;
+  uint32_t release_pending_since_ms_ = 0;
+  bool resume_requested_ = false;
 
   LinkMode link_mode_ = LINK_HA;
   LinkMode offline_restore_mode_ = LINK_HA;
@@ -235,6 +239,34 @@ void MaestroComponent::update_link() {
     this->link_mode_ = this->offline_restore_mode_;
   }
 
+  if (this->link_mode_ == LINK_DIRECT && this->ha_api_enabled()) {
+    if (!this->ha_stove_released_) {
+      if (!this->release_pending_) {
+        this->release_pending_ = true;
+        this->release_pending_since_ms_ = millis();
+        ESP_LOGW(TAG, "Requesting stove release from HA");
+        this->ha_api_call_service("mcz_maestro", "release_stove");
+      } else if (millis() - this->release_pending_since_ms_ > 15000) {
+        ESP_LOGW(TAG, "HA release timed out, taking over anyway");
+        this->release_pending_ = false;
+        this->ha_stove_released_ = true;
+      }
+    } else {
+      this->release_pending_ = false;
+    }
+  } else {
+    this->release_pending_ = false;
+  }
+
+  if (this->link_mode_ == LINK_HA && this->ha_api_enabled() && this->ha_stove_released_ &&
+      !this->resume_requested_) {
+    this->resume_requested_ = true;
+    ESP_LOGW(TAG, "Requesting stove resume from HA");
+    this->ha_api_call_service("mcz_maestro", "resume_stove");
+  } else if (this->link_mode_ != LINK_HA) {
+    this->resume_requested_ = false;
+  }
+
   if (this->link_mode_ == LINK_HA && this->auto_takeover_ && this->ha_connected_ != nullptr) {
     if (!this->ha_connected_->state) {
       if (this->takeover_since_ms_ == 0)
@@ -254,7 +286,7 @@ void MaestroComponent::update_link() {
 }
 
 void MaestroComponent::update_ws_client() {
-  bool should_run = this->link_mode_ == LINK_DIRECT && this->on_stove_wifi();
+  bool should_run = this->link_mode_ == LINK_DIRECT && this->on_stove_wifi() && !this->release_pending_;
   if (should_run && this->ws_client_ == nullptr) {
     this->start_ws_client();
   } else if (!should_run && this->ws_client_ != nullptr) {

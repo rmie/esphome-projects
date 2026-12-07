@@ -46,6 +46,11 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MaestroBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         icon="mdi:fire-off",
     ),
+    MaestroBinarySensorDescription(
+        key="Stove_Released",
+        name="Stove Released",
+        icon="mdi:swap-horizontal",
+    ),
 )
 
 
@@ -74,8 +79,8 @@ class MaestroBinarySensor(MaestroEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        # The connectivity sensor itself stays available so you can always see if stove is online
-        if self._key == "Connected":
+        # Connectivity/release sensors stay available so handoff state is always visible
+        if self._key in ("Connected", "Stove_Released"):
             return True
         return super().available
 
@@ -83,6 +88,8 @@ class MaestroBinarySensor(MaestroEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         if self._key == "Connected":
             return self.coordinator.client_connected
+        if self._key == "Stove_Released":
+            return self.coordinator.stove_released
         val = self._state_value()
         if val is None:
             return None
