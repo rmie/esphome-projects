@@ -229,8 +229,10 @@ bool MaestroComponent::on_wifi() {
 
 bool MaestroComponent::on_stove_net() {
   auto *wifi = wifi::global_wifi_component;
-  return wifi != nullptr && wifi->is_connected() && wifi->sta_ip.isSet() &&
-         wifi->sta_ip[0] == 192 && wifi->sta_ip[1] == 168 && wifi->sta_ip[2] == 120;
+  if (wifi == nullptr || !wifi->is_connected())
+    return false;
+  IPAddress ip = wifi->get_ip_address();
+  return ip[0] == 192 && ip[1] == 168 && ip[2] == 120;
 }
 
 void MaestroComponent::update_link() {
