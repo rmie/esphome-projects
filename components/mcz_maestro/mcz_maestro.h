@@ -228,11 +228,18 @@ bool MaestroComponent::on_wifi() {
 }
 
 bool MaestroComponent::on_stove_net() {
+  static uint32_t last_check_ms = 0;
+  static bool cached = false;
+  if (millis() - last_check_ms < 1000)
+    return cached;
+  last_check_ms = millis();
+  cached = false;
   auto *wifi = wifi::global_wifi_component;
   if (wifi == nullptr || !wifi->is_connected())
     return false;
   network::IPAddress ip = wifi->get_ip_address();
-  return ip.is_set() && ip.is_ipv4() && ip.to_string().substr(0, 12) == "192.168.120.";
+  cached = ip.is_set() && ip.is_ipv4() && ip.to_string().substr(0, 12) == "192.168.120.";
+  return cached;
 }
 
 void MaestroComponent::update_link() {
