@@ -176,6 +176,10 @@ globals:
   - id: target_control_mode
     type: std::string
     initial_value: '""'
+  - id: last_ha_beat_ms
+    type: unsigned long
+    restore_value: no
+    initial_value: "0"
 
 # ------------------------------------------------------------------------------
 # MCZ Maestro — direct stove control (fallback when HA is unreachable)
@@ -186,15 +190,9 @@ globals:
 mcz_maestro:
   id: mcz_stove
   update_interval: 5s
-  # HA-priority arbitration: poll HA's REST API (reachable via HA's wlan1
-  # address while we are on the stove subnet). HA keeps the stove socket
-  # whenever reachable; DIRECT is only a fallback for HA outages.
-  ha_api_host: 192.168.120.100
-  ha_api_port: 8123
-  ha_token: !secret ha_token
-  ha_poll_interval: 5s
-  ha_connected_entity: binary_sensor.eg_mcz_pellet_stove_stove_connected
-  ha_released_entity: binary_sensor.eg_mcz_pellet_stove_stove_released
+  # HA-priority arbitration runs in yaml (see ha_heartbeat sensor +
+  # check_ha_link script below): HA bumps input_number.mcz_display_heartbeat
+  # every 60 s; stale >180 s means HA is down -> DIRECT, fresh beat -> HA.
 
 # ------------------------------------------------------------------------------
 # Home Assistant Imported Entities
@@ -661,9 +659,34 @@ binary_sensor:
     id: ha_stove_connected
     entity_id: binary_sensor.eg_mcz_pellet_stove_stove_connected
 
+  # HA-liveness heartbeat: HA bumps input_number.mcz_display_heartbeat every
+  # 60 s (automation in pelletstove/mcz_link_handoff.yaml). Each new value
+  # refreshes last_ha_beat_ms; check_ha_link below arbitrates link mode.
+  - platform: homeassistant
+    id: ha_heartbeat
+    entity_id: input_number.mcz_display_heartbeat
+    on_value:
+      then:
+        - lambda: 'id(last_ha_beat_ms) = millis();'
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lambda: 'id(mcz_stove)->set_link_mode(0);'
+
 # ------------------------------------------------------------------------------
 # Helper Scripts
 # ------------------------------------------------------------------------------
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          if (!id(mcz_stove)->on_stove_net()) return;
+          bool stale = (millis() - id(last_ha_beat_ms)) > 180000;
+          if (stale && id(mcz_stove)->link_mode() == 0) {
+            id(mcz_stove)->set_link_mode(1);
+          }
+
 script:
   - id: update_mode_indicators
     then:

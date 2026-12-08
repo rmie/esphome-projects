@@ -75,6 +75,7 @@ class MaestroComponent : public Component {
 
   const MaestroState &state() const { return this->state_; }
   const char *stove_state_text() const;
+  bool on_stove_net();
 
   void refresh();
   void set_power(bool on);
@@ -102,7 +103,6 @@ class MaestroComponent : public Component {
 
  private:
   bool on_wifi();
-  bool on_stove_net();
   void update_link();
 
   void update_ws_client();

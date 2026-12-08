@@ -8,46 +8,75 @@
 #
 # Requires the mcz_maestro HA integration (custom_components/mcz_maestro)
 # with release_stove/resume_stove services and binary_sensor.mcz_stove_released.
+#
+# INSTALL: the input_number block belongs in configuration.yaml (or create
+# the helper in the UI); everything under "automation:" goes into
+# automations.yaml (or use !include for the whole file).
 
-- alias: "MCZ stove handoff: release to display"
-  triggers:
-    - trigger: state
-      entity_id: sensor.mcz_remote_control_display_mcz_link_mode
-      to: "DIRECT"
-  actions:
-    - action: mcz_maestro.release_stove
-    - action: homeassistant.update_entity
-      target:
-        entity_id: binary_sensor.mcz_stove_released
+input_number:
+  mcz_display_heartbeat:
+    name: "MCZ Display Heartbeat"
+    min: 0
+    max: 4294967295
+    step: 1
+    mode: box
+    icon: mdi:heart-pulse
 
-- alias: "MCZ stove handoff: resume to HA"
-  triggers:
-    - trigger: state
-      entity_id: sensor.mcz_remote_control_display_mcz_link_mode
-      to: "HA"
-    - trigger: state
-      entity_id: sensor.mcz_remote_control_display_mcz_link_mode
-      to: "OFFLINE"
-  actions:
-    - action: mcz_maestro.resume_stove
+automation:
+  # Liveness signal for the display: it watches this value over the native
+  # API. Stale >180 s -> display enters DIRECT mode (HA presumed down).
+  - alias: "MCZ display heartbeat"
+    triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.mcz_display_heartbeat
+        data:
+          # Wrapping counter — keeps values small so the ESP32-side float
+          # sensor state never loses precision between beats.
+          value: "{{ (states('input_number.mcz_display_heartbeat') | int + 1) % 1000000 }}"
 
-# HA restart while the display still owns the stove: the release flag is
-# persisted, but re-assert it once the display's state is known again.
-- alias: "MCZ stove handoff: re-assert release after HA start"
-  triggers:
-    - trigger: homeassistant
-      event: start
-  actions:
-    - wait_for_trigger:
-        trigger: state
+  - alias: "MCZ stove handoff: release to display"
+    triggers:
+      - trigger: state
         entity_id: sensor.mcz_remote_control_display_mcz_link_mode
-        not_to:
-          - "unknown"
-          - "unavailable"
-      timeout: "00:05:00"
-    - if:
-        - condition: state
+        to: "DIRECT"
+    actions:
+      - action: mcz_maestro.release_stove
+      - action: homeassistant.update_entity
+        target:
+          entity_id: binary_sensor.mcz_stove_released
+
+  - alias: "MCZ stove handoff: resume to HA"
+    triggers:
+      - trigger: state
+        entity_id: sensor.mcz_remote_control_display_mcz_link_mode
+        to: "HA"
+      - trigger: state
+        entity_id: sensor.mcz_remote_control_display_mcz_link_mode
+        to: "OFFLINE"
+    actions:
+      - action: mcz_maestro.resume_stove
+
+  # HA restart while the display still owns the stove: the release flag is
+  # persisted, but re-assert it once the display's state is known again.
+  - alias: "MCZ stove handoff: re-assert release after HA start"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    actions:
+      - wait_for_trigger:
+          trigger: state
           entity_id: sensor.mcz_remote_control_display_mcz_link_mode
-          state: "DIRECT"
-      then:
-        - action: mcz_maestro.release_stove
+          not_to:
+            - "unknown"
+            - "unavailable"
+        timeout: "00:05:00"
+      - if:
+          - condition: state
+            entity_id: sensor.mcz_remote_control_display_mcz_link_mode
+            state: "DIRECT"
+        then:
+          - action: mcz_maestro.release_stove
