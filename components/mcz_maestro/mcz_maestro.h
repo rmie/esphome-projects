@@ -232,7 +232,7 @@ bool MaestroComponent::on_stove_net() {
   if (wifi == nullptr || !wifi->is_connected())
     return false;
   network::IPAddress ip = wifi->get_ip_address();
-  return ip[0] == 192 && ip[1] == 168 && ip[2] == 120;
+  return ip.is_set() && ip.is_ipv4() && ip.to_string().substr(0, 12) == "192.168.120.";
 }
 
 void MaestroComponent::update_link() {
