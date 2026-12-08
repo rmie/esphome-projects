@@ -231,7 +231,7 @@ bool MaestroComponent::on_stove_net() {
   auto *wifi = wifi::global_wifi_component;
   if (wifi == nullptr || !wifi->is_connected())
     return false;
-  IPAddress ip = wifi->get_ip_address();
+  network::IPAddress ip = wifi->get_ip_address();
   return ip[0] == 192 && ip[1] == 168 && ip[2] == 120;
 }
 
