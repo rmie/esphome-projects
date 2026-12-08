@@ -334,6 +334,21 @@ sensor:
                     float pct = id(ha_hopper_level).state;
                     return str_sprintf("%.0f%% (%.1f kg)", pct, x);
 
+  # HA-liveness heartbeat: HA bumps input_number.mcz_display_heartbeat every
+  # 60 s (automation in pelletstove/mcz_link_handoff.yaml). Each new value
+  # refreshes last_ha_beat_ms; the interval below arbitrates link mode.
+  - platform: homeassistant
+    id: ha_heartbeat
+    entity_id: input_number.mcz_display_heartbeat
+    on_value:
+      then:
+        - lambda: 'id(last_ha_beat_ms) = millis();'
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lambda: 'id(mcz_stove)->set_link_mode(0);'
+
   # --------------------------------------------------------------------------
   # DIRECT-mode mirrors of the stove state (internal — HA entities remain the
   # visible ones). on_value handlers are gated on link_mode == DIRECT so they
@@ -658,21 +673,6 @@ binary_sensor:
   - platform: homeassistant
     id: ha_stove_connected
     entity_id: binary_sensor.eg_mcz_pellet_stove_stove_connected
-
-  # HA-liveness heartbeat: HA bumps input_number.mcz_display_heartbeat every
-  # 60 s (automation in pelletstove/mcz_link_handoff.yaml). Each new value
-  # refreshes last_ha_beat_ms; check_ha_link below arbitrates link mode.
-  - platform: homeassistant
-    id: ha_heartbeat
-    entity_id: input_number.mcz_display_heartbeat
-    on_value:
-      then:
-        - lambda: 'id(last_ha_beat_ms) = millis();'
-        - if:
-            condition:
-              lambda: 'return id(mcz_stove)->link_mode() == 1;'
-            then:
-              - lambda: 'id(mcz_stove)->set_link_mode(0);'
 
 # ------------------------------------------------------------------------------
 # Helper Scripts
