@@ -237,11 +237,8 @@ bool MaestroComponent::on_stove_net() {
   auto *wifi = wifi::global_wifi_component;
   if (wifi == nullptr || !wifi->is_connected())
     return false;
-  network::IPAddress ip = wifi->get_ip_address();
-  if (!ip.is_set() || !ip.is_ip4())
-    return false;
-  char buf[16];
-  cached = strncmp(ip.str_to(buf), "192.168.120.", 12) == 0;
+  // The stove AP always uses an "MCZ-" SSID prefix; home networks don't.
+  cached = strncmp(wifi->ap_info.ssid, "MCZ-", 4) == 0;
   return cached;
 }
 
