@@ -238,7 +238,10 @@ bool MaestroComponent::on_stove_net() {
   if (wifi == nullptr || !wifi->is_connected())
     return false;
   network::IPAddress ip = wifi->get_ip_address();
-  cached = ip.is_set() && ip.is_ipv4() && ip.to_string().substr(0, 12) == "192.168.120.";
+  if (!ip.is_set() || !ip.is_ip4())
+    return false;
+  char buf[16];
+  cached = strncmp(ip.str_to(buf), "192.168.120.", 12) == 0;
   return cached;
 }
 
