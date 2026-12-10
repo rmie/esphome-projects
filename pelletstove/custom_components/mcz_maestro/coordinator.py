@@ -55,7 +55,8 @@ STARVATION_DEFICIT_C = 10.0         # fume must be this far below baseline
 STARVATION_CONFIRM_S = 600.0        # deficit must persist this long
 MIN_FEED_RPM = 50.0
 RPM_BAND_WIDTH = 25.0               # worm-wheel RPM band per fume baseline
-RPM_STABILITY_PCT = 0.15            # max RPM spread allowed over confirm window
+RPM_EMA_ALPHA = 0.15                # spike-rejection filter on feed RPM
+RPM_STABILITY_PCT = 0.15            # max spread of filtered RPM over window
 RPM_SAMPLE_WINDOW_S = 900.0         # retention for RPM stability samples
 FLAME_ERROR_CONFIRM_S = 120.0       # error state must persist this long
 BURN_RECENT_S = 1800.0              # error only counts within 30 min of burning
@@ -123,7 +124,7 @@ class MaestroCoordinator(DataUpdateCoordinator):
         # fume temp tracks actual feed, which eco/modulation decouples from the
         # configured power level.
         self._fume_baselines: dict[int, float] = {}
-        self._last_detect_band: int | None = None
+        self._rpm_ema: float | None = None
         self._rpm_samples: deque[tuple[float, float]] = deque()
         self._last_clean_refill: dict[str, float] | None = None
 
@@ -596,20 +597,24 @@ class MaestroCoordinator(DataUpdateCoordinator):
         )
         if not feeding:
             self._starvation_since = None
-            self._last_detect_band = None
+            self._rpm_ema = None
             self._rpm_samples.clear()
             return
 
-        self._rpm_samples.append((now, float(rpm)))
+        # EMA-filter the feed RPM: instantaneous readings spike (~550 vs ~355
+        # mean) and would jitter the band and poison the stability check.
+        if self._rpm_ema is None:
+            self._rpm_ema = float(rpm)
+        else:
+            self._rpm_ema += RPM_EMA_ALPHA * (float(rpm) - self._rpm_ema)
+        self._rpm_samples.append((now, self._rpm_ema))
         cutoff = now - RPM_SAMPLE_WINDOW_S
         while self._rpm_samples and self._rpm_samples[0][0] < cutoff:
             self._rpm_samples.popleft()
 
-        band = int(float(rpm) // RPM_BAND_WIDTH)
-        if band != self._last_detect_band:
-            self._last_detect_band = band
-            self._starvation_since = None
-
+        # No reset on band change: adjacent bands learn similar baselines, so
+        # the deficit stays continuous while RPM jitters across a boundary.
+        band = int(self._rpm_ema // RPM_BAND_WIDTH)
         baseline = self._fume_baselines.get(band)
         if baseline is None:
             # Seed baseline once burning hot enough
@@ -630,6 +635,7 @@ class MaestroCoordinator(DataUpdateCoordinator):
 
         # Deficit present — only accumulate while feed RPM is steady over the
         # confirm window. A moving RPM means normal modulation, not starvation.
+        # Samples are EMA-filtered, so spikes don't count as instability.
         window_start = now - STARVATION_CONFIRM_S
         window = [r for t, r in self._rpm_samples if t >= window_start]
         rpm_stable = (
