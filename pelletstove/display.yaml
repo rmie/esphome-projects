@@ -1,0 +1,1890 @@
+# ==============================================================================
+# MCZ Maestro Pellet Stove — Touch Remote Display (480x480 LVGL)
+# Hardware: Guition ESP32-S3-4848S040 (ST7701S RGB + GT911 touch)
+#
+# UI architecture: static visuals are SVG files rasterized to bitmap at compile
+# time (image: platform: file) and shown via LVGL image widgets. All dynamic
+# content (labels, arc, bars, buttons) stays as LVGL widgets with transparent
+# styling overlaid on top. Refine the look in pelletstove/assets/*.svg.
+# ==============================================================================
+packages:
+  management: !include ../common/all.yaml
+
+esphome:
+  name: "${main_name}"
+  friendly_name: "${friendly_name}"
+  on_shutdown:
+    - priority: 800
+      then:
+        - light.turn_off: display_backlight
+
+# The display must keep running (in DIRECT mode) while HA is unreachable;
+# the default 15min no-API-client reboot would interrupt local stove control.
+api:
+  reboot_timeout: 0s
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    advanced:
+      flash_chip: boya
+
+# ------------------------------------------------------------------------------
+# Display & Touchscreen Hardware
+# ------------------------------------------------------------------------------
+spi:
+  - id: lcd_spi
+    clk_pin: GPIO48
+    mosi_pin: GPIO47
+
+i2c:
+  id: touchscreen_bus
+  scan: true
+  sda: GPIO19
+  scl:
+    number: 45
+    ignore_strapping_warning: true
+
+display:
+  - platform: st7701s
+    id: tft_display
+    dimensions:
+      width: 480
+      height: 480
+    spi_mode: MODE3
+    data_rate: 2MHz
+    color_order: RGB
+    invert_colors: False
+    cs_pin: 39
+    de_pin: 18
+    hsync_pin: 16
+    vsync_pin: 17
+    pclk_pin: 21
+    pclk_frequency: 12MHz
+    pclk_inverted: False
+    hsync_pulse_width: 8
+    hsync_front_porch: 10
+    hsync_back_porch: 20
+    vsync_pulse_width: 8
+    vsync_front_porch: 10
+    vsync_back_porch: 10
+    update_interval: never
+    auto_clear_enabled: False
+    init_sequence:
+      - 1
+      - [0xFF, 0x77, 0x01, 0x00, 0x00, 0x10]
+      - [0xCD, 0x00]
+    data_pins:
+      red: [11, 12, 13, 14, 0]
+      green: [8, 20, 3, 46, 9, 10]
+      blue: [4, 5, 6, 7, 15]
+
+touchscreen:
+  - platform: gt911
+    id: tft_touch
+    display: tft_display
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO38
+    frequency: 150Hz
+    min_power: 0.01
+    zero_means_zero: true
+
+light:
+  - platform: monochromatic
+    name: "Display Backlight"
+    id: display_backlight
+    output: backlight_output
+    restore_mode: ALWAYS_ON
+    default_transition_length: 1s
+
+# ------------------------------------------------------------------------------
+# Fonts (Explicitly include German umlauts & UI symbols)
+# ------------------------------------------------------------------------------
+font:
+  - file: "gfonts://Roboto"
+    id: font_small
+    size: 16
+    bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
+
+  - file: "gfonts://Roboto"
+    id: font_medium
+    size: 20
+    bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
+
+  - file: "gfonts://Roboto"
+    id: font_large
+    size: 32
+    bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
+
+  - file: "gfonts://Roboto"
+    id: font_huge
+    size: 48
+    bpp: 4
+    glyphsets:
+      - GF_Latin_Kernel
+    glyphs: 'äöüÄÖÜß°−—•'
+
+# ------------------------------------------------------------------------------
+# Static UI artwork — SVG rasterized to RGB565 bitmap at compile time.
+# Edit the .svg files to change the visual design; LVGL widgets on top handle
+# all dynamic content and touch input.
+# ------------------------------------------------------------------------------
+image:
+  - platform: file
+    file: "assets/bg_fix.svg"
+    resize: 480x480
+    type: RGB565
+    id: img_bg_fix
+
+  - platform: file
+    file: "assets/bg_thermo.svg"
+    resize: 480x480
+    type: RGB565
+    id: img_bg_thermo
+
+  - platform: file
+    file: "assets/bg_diag.svg"
+    resize: 480x480
+    type: RGB565
+    id: img_bg_diag
+
+  - platform: file
+    file: "assets/modal_card.svg"
+    resize: 400x280
+    type: RGB565
+    transparency: alpha_channel
+    id: img_modal_card
+
+# ------------------------------------------------------------------------------
+# Global Variables
+# ------------------------------------------------------------------------------
+globals:
+  - id: target_control_mode
+    type: std::string
+    initial_value: '""'
+  - id: last_ha_beat_ms
+    type: unsigned long
+    restore_value: no
+    initial_value: "0"
+
+# ------------------------------------------------------------------------------
+# MCZ Maestro — direct stove control (fallback when HA is unreachable)
+# Link modes: 0=HA (normal), 1=DIRECT (display owns stove WS), 2=OFFLINE
+#
+# NOTE: the stove hotspot Wi-Fi entry (MCZ-*, priority above home Wi-Fi) is
+# provisioned in the *device* yaml (e.g. devicebuilder display-livingroom.yaml),
+# not in this package — without it the display can never reach 192.168.120.1.
+# HA-side automation pelletstove/mcz_link_handoff.yaml calls
+# mcz_maestro.release_stove/resume_stove when this device's link mode changes.
+# ------------------------------------------------------------------------------
+mcz_maestro:
+  id: mcz_stove
+  update_interval: 5s
+  # HA-priority arbitration runs in yaml (see ha_heartbeat sensor +
+  # check_ha_link script below): HA bumps input_number.mcz_display_heartbeat
+  # every 60 s; stale >180 s means HA is down -> DIRECT, fresh beat -> HA.
+
+# ------------------------------------------------------------------------------
+# Home Assistant Imported Entities
+# ------------------------------------------------------------------------------
+sensor:
+  - platform: homeassistant
+    id: ha_time_remaining
+    entity_id: sensor.eg_mcz_pellet_stove_pellet_time_remaining
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_header_hours
+                  text: !lambda |-
+                    int mins = (int)(x * 60.0f / 15.0f + 0.5f) * 15;
+                    return str_sprintf("%d:%02d", mins / 60, mins % 60);
+
+  - platform: homeassistant
+    id: ha_power_level
+    entity_id: number.eg_mcz_pellet_stove_power_level
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lambda: |-
+                  int p = int(x);
+                  lv_obj_t* bars[5] = {id(bar_p1), id(bar_p2), id(bar_p3), id(bar_p4), id(bar_p5)};
+                  for (int i = 0; i < 5; i++) {
+                    if ((i + 1) <= p) {
+                      lv_obj_add_state(bars[i], LV_STATE_CHECKED);
+                    } else {
+                      lv_obj_clear_state(bars[i], LV_STATE_CHECKED);
+                    }
+                  }
+
+  - platform: homeassistant
+    id: ha_target_temp
+    entity_id: number.eg_mcz_pellet_stove_temperature_setpoint
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.arc.update:
+                  id: arc_thermo
+                  value: !lambda 'return int(x * 10);'
+              - lvgl.label.update:
+                  id: lbl_thermo_target
+                  text: !lambda 'return str_sprintf("%.1f °C", x);'
+
+  - platform: homeassistant
+    id: ha_room_temp
+    entity_id: sensor.eg_mcz_pellet_stove_ambient_temperature
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_thermo_room
+                  text: !lambda 'return str_sprintf("Raum: %.1f °C", x);'
+
+  - platform: homeassistant
+    id: ha_fume_fan_rpm
+    entity_id: sensor.eg_mcz_pellet_stove_fume_fan_rpm
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_diag_fume_fan
+                  text: !lambda 'return str_sprintf("%d RPM", int(x));'
+
+  - platform: homeassistant
+    id: ha_fume_temp
+    entity_id: sensor.eg_mcz_pellet_stove_fume_temperature
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_diag_fume_temp
+                  text: !lambda 'return str_sprintf("%.0f °C", x);'
+
+  - platform: homeassistant
+    id: ha_worm_rpm
+    entity_id: sensor.eg_mcz_pellet_stove_worm_wheel_rpm_live
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_diag_worm
+                  text: !lambda 'return str_sprintf("%d RPM", int(x));'
+
+  - platform: homeassistant
+    id: ha_hopper_level
+    entity_id: sensor.eg_mcz_pellet_stove_pellet_hopper_level
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.bar.update:
+                  id: bar_fuel_level
+                  value: !lambda 'return (int) x;'
+                  indicator:
+                    bg_color: !lambda |-
+                      if (x <= 20) return lv_color_hex(0xB91C1C);
+                      else if (x <= 40) return lv_color_hex(0xB45309);
+                      else return lv_color_hex(0x059669);
+
+  - platform: homeassistant
+    id: ha_remaining_weight
+    entity_id: sensor.eg_mcz_pellet_stove_pellet_remaining_weight
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_diag_hopper
+                  text: !lambda |-
+                    float pct = id(ha_hopper_level).state;
+                    return str_sprintf("%.0f%% (%.1f kg)", pct, x);
+
+  # HA-liveness heartbeat: HA bumps input_number.mcz_display_heartbeat every
+  # 60 s (automation in pelletstove/mcz_link_handoff.yaml). Each new value
+  # refreshes last_ha_beat_ms; the interval below arbitrates link mode.
+  - platform: homeassistant
+    id: ha_heartbeat
+    entity_id: input_number.mcz_display_heartbeat
+    on_value:
+      then:
+        - lambda: 'id(last_ha_beat_ms) = millis();'
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lambda: 'id(mcz_stove)->set_link_mode(0);'
+
+  # --------------------------------------------------------------------------
+  # DIRECT-mode mirrors of the stove state (internal — HA entities remain the
+  # visible ones). on_value handlers are gated on link_mode == DIRECT so they
+  # never fight the HA-driven widgets.
+  # --------------------------------------------------------------------------
+  - platform: template
+    id: mcz_power_level
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      if (!id(mcz_stove)->state().valid) return 0.0f;
+      return (float) id(mcz_stove)->state().power_level;
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lambda: |-
+                  int p = int(x);
+                  lv_obj_t* bars[5] = {id(bar_p1), id(bar_p2), id(bar_p3), id(bar_p4), id(bar_p5)};
+                  for (int i = 0; i < 5; i++) {
+                    if ((i + 1) <= p) {
+                      lv_obj_add_state(bars[i], LV_STATE_CHECKED);
+                    } else {
+                      lv_obj_clear_state(bars[i], LV_STATE_CHECKED);
+                    }
+                  }
+
+  - platform: template
+    id: mcz_target_temp
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      if (!id(mcz_stove)->state().valid) return 0.0f;
+      return id(mcz_stove)->state().temperature_setpoint;
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lvgl.arc.update:
+                  id: arc_thermo
+                  value: !lambda 'return int(x * 10);'
+              - lvgl.label.update:
+                  id: lbl_thermo_target
+                  text: !lambda 'return str_sprintf("%.1f °C", x);'
+
+  - platform: template
+    id: mcz_room_temp
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      if (!id(mcz_stove)->state().valid) return 0.0f;
+      return id(mcz_stove)->state().ambient_temperature;
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_thermo_room
+                  text: !lambda 'return str_sprintf("Raum: %.1f °C", x);'
+
+  - platform: template
+    id: mcz_fume_fan_rpm
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      if (!id(mcz_stove)->state().valid) return 0.0f;
+      return (float) id(mcz_stove)->state().fume_fan_rpm;
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_diag_fume_fan
+                  text: !lambda 'return str_sprintf("%d RPM", int(x));'
+
+  - platform: template
+    id: mcz_fume_temp
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      if (!id(mcz_stove)->state().valid) return 0.0f;
+      return id(mcz_stove)->state().fume_temperature;
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_diag_fume_temp
+                  text: !lambda 'return str_sprintf("%.0f °C", x);'
+
+  - platform: template
+    id: mcz_worm_rpm
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      if (!id(mcz_stove)->state().valid) return 0.0f;
+      return (float) id(mcz_stove)->state().worm_rpm;
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_diag_worm
+                  text: !lambda 'return str_sprintf("%d RPM", int(x));'
+
+text_sensor:
+  - platform: homeassistant
+    id: ha_stove_state
+    entity_id: sensor.eg_mcz_pellet_stove_stove_state
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_header_state
+                  text: !lambda 'return x;'
+              - lambda: |-
+                  std::string s = x;
+                  if (s.find("Alarm") != std::string::npos || s.find("Fehler") != std::string::npos) {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xEF4444), 0);
+                  } else if (s.find("Kühl") != std::string::npos || s.find("Cool") != std::string::npos) {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x06B6D4), 0);
+                  } else if (s.find("Aus") != std::string::npos || s.find("Off") != std::string::npos) {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x9CA3AF), 0);
+                  } else {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xF59E0B), 0);
+                  }
+
+  - platform: homeassistant
+    id: ha_control_mode
+    entity_id: select.eg_mcz_pellet_stove_control_mode
+    on_value:
+      then:
+        - script.execute: update_mode_indicators
+
+  - platform: homeassistant
+    id: ha_fan_mode
+    entity_id: select.eg_mcz_pellet_stove_fan_mode
+    on_value:
+      then:
+        - script.execute: update_fan_buttons
+
+  # --------------------------------------------------------------------------
+  # DIRECT-mode text mirrors. mcz_link_mode is HA-visible (the link-handoff
+  # automation triggers on it); the rest are internal UI helpers.
+  # --------------------------------------------------------------------------
+  - platform: template
+    name: "MCZ Link Mode"
+    id: mcz_link_mode
+    update_interval: 5s
+    lambda: return id(mcz_stove)->link_mode_text();
+    on_value:
+      then:
+        - lvgl.label.update:
+            id: lbl_diag_wifi
+            text: !lambda |-
+              if (x == "DIRECT") return std::string("WLAN: Direktverbindung Ofen");
+              if (x == "OFFLINE") return std::string("WLAN: Getrennt");
+              return std::string("WLAN: Verbunden mit HA");
+        - if:
+            condition:
+              lambda: 'return x == "DIRECT";'
+            then:
+              - lvgl.label.update:
+                  id: lbl_header_hours
+                  text: '"--:--"'
+
+  - platform: template
+    id: mcz_stove_state
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      if (!id(mcz_stove)->state().valid) return std::string("UNKNOWN");
+      return std::string(id(mcz_stove)->stove_state_text());
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lvgl.label.update:
+                  id: lbl_header_state
+                  text: !lambda 'return x;'
+              - lambda: |-
+                  std::string s = x;
+                  if (s.find("Alarm") != std::string::npos || s.find("Error") != std::string::npos) {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xEF4444), 0);
+                  } else if (s.find("Cool") != std::string::npos) {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x06B6D4), 0);
+                  } else if (s.find("Off") != std::string::npos) {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0x9CA3AF), 0);
+                  } else {
+                    lv_obj_set_style_text_color(id(lbl_header_state), lv_color_hex(0xF59E0B), 0);
+                  }
+
+  - platform: template
+    id: mcz_control_mode
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      int m = id(mcz_stove)->state().control_mode;
+      if (m == 0) return std::string("Manual");
+      if (m == 1) return std::string("Automatic");
+      return std::string("?");
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - script.execute: update_mode_indicators
+
+  - platform: template
+    id: mcz_fan_mode
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      int f = id(mcz_stove)->state().fan_mode;
+      if (f == 0) return std::string("Off");
+      if (f >= 1 && f <= 5) return str_sprintf("%d", f);
+      if (f == 6) return std::string("Auto");
+      return std::string("?");
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - script.execute: update_fan_buttons
+
+  - platform: template
+    id: mcz_power_state
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      return std::string(id(mcz_stove)->state().power ? "on" : "off");
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lambda: |-
+                  if (x == "on") {
+                    lv_obj_set_style_text_color(id(lbl_header_power_icon), lv_color_hex(0x10B981), 0);
+                  } else {
+                    lv_obj_set_style_text_color(id(lbl_header_power_icon), lv_color_hex(0x6B7280), 0);
+                  }
+
+  - platform: template
+    id: mcz_eco_state
+    internal: true
+    update_interval: 5s
+    lambda: |-
+      return std::string(id(mcz_stove)->state().eco_mode ? "on" : "off");
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() == 1;'
+            then:
+              - lambda: |-
+                  if (x == "on") {
+                    lv_label_set_text(id(lbl_thermo_eco), "Eco-Modus: Ein");
+                    lv_obj_set_style_text_color(id(lbl_thermo_eco), lv_color_hex(0x10B981), 0);
+                  } else {
+                    lv_label_set_text(id(lbl_thermo_eco), "Eco-Modus: Aus");
+                    lv_obj_set_style_text_color(id(lbl_thermo_eco), lv_color_hex(0x9CA3AF), 0);
+                  }
+
+binary_sensor:
+  - platform: homeassistant
+    id: ha_stove_power
+    entity_id: switch.eg_mcz_pellet_stove_power
+    on_state:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lambda: |-
+                  if (x) {
+                    lv_obj_set_style_text_color(id(lbl_header_power_icon), lv_color_hex(0x10B981), 0);
+                  } else {
+                    lv_obj_set_style_text_color(id(lbl_header_power_icon), lv_color_hex(0x6B7280), 0);
+                  }
+
+  - platform: homeassistant
+    id: ha_eco_mode
+    entity_id: switch.eg_mcz_pellet_stove_eco_mode
+    on_state:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(mcz_stove)->link_mode() != 1;'
+            then:
+              - lambda: |-
+                  if (x) {
+                    lv_label_set_text(id(lbl_thermo_eco), "Eco-Modus: Ein");
+                    lv_obj_set_style_text_color(id(lbl_thermo_eco), lv_color_hex(0x10B981), 0);
+                  } else {
+                    lv_label_set_text(id(lbl_thermo_eco), "Eco-Modus: Aus");
+                    lv_obj_set_style_text_color(id(lbl_thermo_eco), lv_color_hex(0x9CA3AF), 0);
+                  }
+
+  # NOTE: lbl_diag_wifi is driven by the local mcz_link_mode text sensor below,
+  # which covers HA/DIRECT/OFFLINE — ha_stove_connected is not needed for the UI.
+  - platform: homeassistant
+    id: ha_stove_connected
+    entity_id: binary_sensor.eg_mcz_pellet_stove_stove_connected
+
+# ------------------------------------------------------------------------------
+# Helper Scripts
+# ------------------------------------------------------------------------------
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          if (!id(mcz_stove)->on_stove_net()) return;
+          bool stale = (millis() - id(last_ha_beat_ms)) > 180000;
+          if (stale && id(mcz_stove)->link_mode() == 0) {
+            id(mcz_stove)->set_link_mode(1);
+          }
+
+script:
+  - id: update_mode_indicators
+    then:
+      - lambda: |-
+          std::string mode;
+          int cm = id(mcz_stove)->state().control_mode;
+          if (id(mcz_stove)->link_mode() == 1 && cm >= 0) {
+            mode = (cm == 1) ? "Automatic" : "Manual";
+          } else {
+            mode = id(ha_control_mode).state;
+          }
+          bool is_thermo = (mode == "Automatic" || mode == "thermostat" || mode == "auto");
+
+          if (!is_thermo) {
+            lv_label_set_text(id(lbl_mode_badge_fix), "• Festleistung aktiv");
+            lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x10B981), 0);
+
+            lv_label_set_text(id(lbl_mode_badge_thermo), "Thermostat (inaktiv) — Tippen zum Aktivieren");
+            lv_obj_set_style_text_color(id(lbl_mode_badge_thermo), lv_color_hex(0x9CA3AF), 0);
+          } else {
+            lv_label_set_text(id(lbl_mode_badge_fix), "Festleistung (inaktiv) — Tippen zum Aktivieren");
+            lv_obj_set_style_text_color(id(lbl_mode_badge_fix), lv_color_hex(0x9CA3AF), 0);
+
+            lv_label_set_text(id(lbl_mode_badge_thermo), "• Thermostat aktiv");
+            lv_obj_set_style_text_color(id(lbl_mode_badge_thermo), lv_color_hex(0x10B981), 0);
+          }
+
+  - id: update_fan_buttons
+    then:
+      - lambda: |-
+          std::string fan;
+          int fm = id(mcz_stove)->state().fan_mode;
+          if (id(mcz_stove)->link_mode() == 1 && fm >= 0) {
+            if (fm == 0) fan = "Off";
+            else if (fm >= 1 && fm <= 5) fan = str_sprintf("%d", fm);
+            else if (fm == 6) fan = "Auto";
+            else fan = "?";
+          } else {
+            fan = id(ha_fan_mode).state;
+          }
+          int level = 0;
+          bool is_off = (fan == "Off" || fan == "off" || fan == "0");
+          bool is_auto = (fan == "Auto" || fan == "auto" || fan == "6");
+          if (!is_off && !is_auto) {
+            level = atoi(fan.c_str());
+          }
+          if (is_off) lv_obj_add_state(id(bar_f_off), LV_STATE_CHECKED);
+          else lv_obj_clear_state(id(bar_f_off), LV_STATE_CHECKED);
+
+          if (is_auto) lv_obj_add_state(id(bar_f_auto), LV_STATE_CHECKED);
+          else lv_obj_clear_state(id(bar_f_auto), LV_STATE_CHECKED);
+
+          lv_obj_t* bars[5] = {id(bar_f1), id(bar_f2), id(bar_f3), id(bar_f4), id(bar_f5)};
+          for (int i = 0; i < 5; i++) {
+            if (!is_off && !is_auto && (i + 1) <= level) {
+              lv_obj_add_state(bars[i], LV_STATE_CHECKED);
+            } else {
+              lv_obj_clear_state(bars[i], LV_STATE_CHECKED);
+            }
+          }
+
+# ------------------------------------------------------------------------------
+# LVGL UI — SVG backgrounds + transparent dynamic widget overlay
+# ------------------------------------------------------------------------------
+lvgl:
+  theme:
+    dark_mode: true
+  bg_color: 0x1F2430
+
+  style_definitions:
+    - id: style_text_small
+      text_font: font_small
+      text_color: 0x9AA0A6
+
+    - id: style_text_medium
+      text_font: font_medium
+      text_color: 0xFFFFFF
+
+    - id: style_text_large
+      text_font: font_large
+      text_color: 0xFFFFFF
+
+  pages:
+    - id: page_main
+      bg_color: 0x1F2430
+      bg_opa: COVER
+      widgets:
+        # ======================================================================
+        # LAYER 1: Full-screen SVG backgrounds (one per tab)
+        # ======================================================================
+        - image:
+            id: w_bg_fix
+            src: img_bg_fix
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+
+        - image:
+            id: w_bg_thermo
+            src: img_bg_thermo
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+            hidden: true
+
+        - image:
+            id: w_bg_diag
+            src: img_bg_diag
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+            hidden: true
+
+        # ======================================================================
+        # LAYER 2: Transparent widget groups (one per tab)
+        # ======================================================================
+        # ----------------------------------------------------------------------
+        # TAB: FIX / FIXED POWER MODE
+        # ----------------------------------------------------------------------
+        - obj:
+            id: grp_fix
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              # Mode badge (tap to switch mode if inactive)
+              - button:
+                  id: btn_mode_badge_fix
+                  x: 16
+                  y: 116
+                  width: 448
+                  height: 34
+                  radius: 17
+                  bg_opa: TRANSP
+                  border_width: 0
+                  widgets:
+                    - label:
+                        id: lbl_mode_badge_fix
+                        align: CENTER
+                        text: "• Festleistung aktiv"
+                        text_font: font_small
+                        text_color: 0x10B981
+                  on_click:
+                    then:
+                      - lambda: |-
+                          std::string current;
+                          int cm = id(mcz_stove)->state().control_mode;
+                          if (id(mcz_stove)->link_mode() == 1 && cm >= 0) {
+                            current = (cm == 1) ? "Automatic" : "Manual";
+                          } else {
+                            current = id(ha_control_mode).state;
+                          }
+                          if (current == "Automatic" || current == "thermostat" || current == "auto") {
+                            id(target_control_mode) = "Manual";
+                            lv_label_set_text(id(lbl_modal_mode_title), "Festleistung aktivieren?");
+                            lv_label_set_text(id(lbl_modal_mode_text), "Soll der Ofen auf manuelle Brennstufe (Fix) umschalten?");
+                            lv_obj_set_hidden(id(modal_mode), false);
+                          }
+
+              # Section titles (text is LVGL — resvg has no fonts on the build host)
+              - label:
+                  x: 16
+                  y: 158
+                  text: "Brennstufe"
+                  styles: style_text_medium
+
+              # Brennstufe (power level 1-5) — stepped bars, checked = amber fill
+              - button:
+                  id: bar_p1
+                  x: 16
+                  y: 254
+                  width: 83
+                  height: 40
+                  radius: 8
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0xD97706
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "1", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_power_level(1);'
+                          else:
+                            - homeassistant.action:
+                                action: number.set_value
+                                data:
+                                  entity_id: number.eg_mcz_pellet_stove_power_level
+                                  value: "1"
+
+              - button:
+                  id: bar_p2
+                  x: 107
+                  y: 239
+                  width: 83
+                  height: 55
+                  radius: 8
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0xD97706
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "2", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_power_level(2);'
+                          else:
+                            - homeassistant.action:
+                                action: number.set_value
+                                data:
+                                  entity_id: number.eg_mcz_pellet_stove_power_level
+                                  value: "2"
+
+              - button:
+                  id: bar_p3
+                  x: 198
+                  y: 224
+                  width: 84
+                  height: 70
+                  radius: 8
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0xD97706
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "3", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_power_level(3);'
+                          else:
+                            - homeassistant.action:
+                                action: number.set_value
+                                data:
+                                  entity_id: number.eg_mcz_pellet_stove_power_level
+                                  value: "3"
+
+              - button:
+                  id: bar_p4
+                  x: 290
+                  y: 209
+                  width: 83
+                  height: 85
+                  radius: 8
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0xD97706
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "4", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_power_level(4);'
+                          else:
+                            - homeassistant.action:
+                                action: number.set_value
+                                data:
+                                  entity_id: number.eg_mcz_pellet_stove_power_level
+                                  value: "4"
+
+              - button:
+                  id: bar_p5
+                  x: 381
+                  y: 194
+                  width: 83
+                  height: 100
+                  radius: 8
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0xD97706
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "5", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_power_level(5);'
+                          else:
+                            - homeassistant.action:
+                                action: number.set_value
+                                data:
+                                  entity_id: number.eg_mcz_pellet_stove_power_level
+                                  value: "5"
+
+              - label:
+                  x: 16
+                  y: 304
+                  text: "Lüfterstufe"
+                  styles: style_text_medium
+
+              # Lüfterstufe (fan speed OFF, 1..5, AUTO)
+              - button:
+                  id: bar_f_off
+                  x: 16
+                  y: 390
+                  width: 58
+                  height: 50
+                  radius: 6
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0x06B6D4
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "OFF", text_font: font_small }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_fan_mode(0);'
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_fan_mode
+                                  option: "Off"
+
+              - button:
+                  id: bar_f1
+                  x: 80
+                  y: 380
+                  width: 58
+                  height: 60
+                  radius: 6
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0x06B6D4
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "1", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_fan_mode(1);'
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_fan_mode
+                                  option: "1"
+
+              - button:
+                  id: bar_f2
+                  x: 144
+                  y: 370
+                  width: 58
+                  height: 70
+                  radius: 6
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0x06B6D4
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "2", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_fan_mode(2);'
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_fan_mode
+                                  option: "2"
+
+              - button:
+                  id: bar_f3
+                  x: 208
+                  y: 360
+                  width: 58
+                  height: 80
+                  radius: 6
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0x06B6D4
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "3", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_fan_mode(3);'
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_fan_mode
+                                  option: "3"
+
+              - button:
+                  id: bar_f4
+                  x: 272
+                  y: 350
+                  width: 58
+                  height: 90
+                  radius: 6
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0x06B6D4
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "4", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_fan_mode(4);'
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_fan_mode
+                                  option: "4"
+
+              - button:
+                  id: bar_f5
+                  x: 336
+                  y: 340
+                  width: 58
+                  height: 100
+                  radius: 6
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0x06B6D4
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "5", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_fan_mode(5);'
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_fan_mode
+                                  option: "5"
+
+              - button:
+                  id: bar_f_auto
+                  x: 400
+                  y: 330
+                  width: 64
+                  height: 110
+                  radius: 6
+                  checkable: true
+                  bg_opa: TRANSP
+                  border_width: 0
+                  checked:
+                    bg_color: 0x06B6D4
+                    bg_opa: COVER
+                  widgets:
+                    - label: { align: CENTER, text: "AUTO", text_font: font_small }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_fan_mode(6);'
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_fan_mode
+                                  option: "Auto"
+
+        # ----------------------------------------------------------------------
+        # TAB: THERMOSTAT MODE
+        # ----------------------------------------------------------------------
+        - obj:
+            id: grp_thermo
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            hidden: true
+            widgets:
+              # Mode badge (tap to switch mode if inactive)
+              - button:
+                  id: btn_mode_badge_thermo
+                  x: 16
+                  y: 116
+                  width: 448
+                  height: 34
+                  radius: 17
+                  bg_opa: TRANSP
+                  border_width: 0
+                  widgets:
+                    - label:
+                        id: lbl_mode_badge_thermo
+                        align: CENTER
+                        text: "Thermostat (inaktiv) — Tippen zum Aktivieren"
+                        text_font: font_small
+                        text_color: 0x9CA3AF
+                  on_click:
+                    then:
+                      - lambda: |-
+                          std::string current;
+                          int cm = id(mcz_stove)->state().control_mode;
+                          if (id(mcz_stove)->link_mode() == 1 && cm >= 0) {
+                            current = (cm == 1) ? "Automatic" : "Manual";
+                          } else {
+                            current = id(ha_control_mode).state;
+                          }
+                          if (current != "Automatic" && current != "thermostat" && current != "auto") {
+                            id(target_control_mode) = "Automatic";
+                            lv_label_set_text(id(lbl_modal_mode_title), "Thermostat aktivieren?");
+                            lv_label_set_text(id(lbl_modal_mode_text), "Soll der Ofen auf automatische Raumtemperaturregelung umschalten?");
+                            lv_obj_set_hidden(id(modal_mode), false);
+                          }
+
+              # Decrement Button [-]
+              - button:
+                  id: btn_temp_down
+                  x: 24
+                  y: 222
+                  width: 64
+                  height: 64
+                  radius: 32
+                  bg_opa: TRANSP
+                  border_width: 0
+                  widgets:
+                    - label: { align: CENTER, text: "−", text_font: font_large }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_temperature_setpoint(id(mcz_stove)->get_temperature_setpoint() - 0.5f);'
+                          else:
+                            - homeassistant.action:
+                                action: number.set_value
+                                data:
+                                  entity_id: number.eg_mcz_pellet_stove_temperature_setpoint
+                                  value: !lambda 'return str_sprintf("%.1f", id(ha_target_temp).state - 0.5);'
+
+              # Setpoint arc — track is drawn by the SVG, only the indicator
+              # arc is rendered here (track color matches the page background)
+              - arc:
+                  id: arc_thermo
+                  x: 120
+                  y: 156
+                  width: 240
+                  height: 240
+                  min_value: 100
+                  max_value: 300
+                  arc_width: 16
+                  arc_color: 0x333B4A
+                  start_angle: 135
+                  end_angle: 45
+                  adjustable: false
+                  knob:
+                    bg_opa: TRANSP
+                    pad_all: 0
+                  indicator:
+                    arc_width: 16
+                    arc_color: 0xF59E0B
+                    arc_rounded: true
+                  widgets:
+                    - label:
+                        id: lbl_thermo_target
+                        align: CENTER
+                        y: -12
+                        text: "21.5 °C"
+                        styles: style_text_large
+                    - label:
+                        id: lbl_thermo_room
+                        align: CENTER
+                        y: 28
+                        text: "Raum: --.- °C"
+                        styles: style_text_small
+
+              # Increment Button [+]
+              - button:
+                  id: btn_temp_up
+                  x: 392
+                  y: 222
+                  width: 64
+                  height: 64
+                  radius: 32
+                  bg_opa: TRANSP
+                  border_width: 0
+                  widgets:
+                    - label: { align: CENTER, text: "+", text_font: font_large }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_temperature_setpoint(id(mcz_stove)->get_temperature_setpoint() + 0.5f);'
+                          else:
+                            - homeassistant.action:
+                                action: number.set_value
+                                data:
+                                  entity_id: number.eg_mcz_pellet_stove_temperature_setpoint
+                                  value: !lambda 'return str_sprintf("%.1f", id(ha_target_temp).state + 0.5);'
+
+              # Eco Mode Toggle Pill
+              - button:
+                  id: btn_thermo_eco
+                  x: 130
+                  y: 404
+                  width: 220
+                  height: 36
+                  radius: 18
+                  bg_opa: TRANSP
+                  border_width: 0
+                  widgets:
+                    - label:
+                        id: lbl_thermo_eco
+                        align: CENTER
+                        text: "Eco-Modus: Aus"
+                        text_font: font_small
+                        text_color: 0x9CA3AF
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_eco_mode(!id(mcz_stove)->get_eco_mode());'
+                          else:
+                            - homeassistant.action:
+                                action: switch.toggle
+                                data:
+                                  entity_id: switch.eg_mcz_pellet_stove_eco_mode
+
+        # ----------------------------------------------------------------------
+        # TAB: DIAGNOSE (2x2 value readouts over SVG cards)
+        # ----------------------------------------------------------------------
+        - obj:
+            id: grp_diag
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            hidden: true
+            widgets:
+              # Card titles (frames are in the SVG, values below are dynamic)
+              - label: { x: 24,  y: 124, text: "Rauchgasgebläse", styles: style_text_small }
+              - label: { x: 256, y: 124, text: "Rauchgastemp.", styles: style_text_small }
+              - label: { x: 24,  y: 256, text: "Förderschnecke", styles: style_text_small }
+              - label: { x: 256, y: 256, text: "Pelletvorrat", styles: style_text_small }
+
+              # Card values (titles & card frames are in the SVG)
+              - label:
+                  id: lbl_diag_fume_fan
+                  x: 24
+                  y: 160
+                  text: "-- RPM"
+                  styles: style_text_large
+
+              - label:
+                  id: lbl_diag_fume_temp
+                  x: 256
+                  y: 160
+                  text: "-- °C"
+                  styles: style_text_large
+
+              - label:
+                  id: lbl_diag_worm
+                  x: 24
+                  y: 292
+                  text: "-- RPM"
+                  styles: style_text_large
+
+              - label:
+                  id: lbl_diag_hopper
+                  x: 256
+                  y: 292
+                  text: "--% (-- kg)"
+                  styles: style_text_medium
+
+              # WLAN Footer
+              - obj:
+                  x: 80
+                  y: 384
+                  width: 320
+                  height: 38
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  widgets:
+                    - label:
+                        id: lbl_diag_wifi
+                        align: CENTER
+                        text: "WLAN: Verbunden mit HA"
+                        styles: style_text_small
+
+        # ======================================================================
+        # LAYER 3: Shared header widgets (always visible, above tab content)
+        # ======================================================================
+        # Fuel level bar (visual only — sibling, NOT a child of the button,
+        # because lv_bar intercepts touches inside a button)
+        - bar:
+            id: bar_fuel_level
+            x: 16
+            y: 8
+            width: 128
+            height: 42
+            radius: 21
+            min_value: 0
+            max_value: 100
+            value: 50
+            bg_opa: TRANSP
+            indicator:
+              bg_color: 0x059669
+              radius: 21
+
+        # Hours-remaining label centered in the pill area
+        - obj:
+            x: 16
+            y: 8
+            width: 130
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_header_hours
+                  align: CENTER
+                  text: "--:--"
+                  styles: style_text_medium
+
+        # Fuel / Hours Remaining (tap triggers Refill Modal).
+        # Empty transparent button on top = full-size hit target.
+        - button:
+            id: btn_header_fuel
+            x: 16
+            y: 8
+            width: 130
+            height: 44
+            radius: 22
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            on_click:
+              then:
+                - lambda: 'lv_obj_set_hidden(id(modal_refill), false);'
+
+        # Center Stove State Label (borderless — not a button)
+        - obj:
+            id: badge_state
+            x: 156
+            y: 8
+            width: 252
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_header_state
+                  align: CENTER
+                  text: "Lade..."
+                  text_font: font_medium
+                  text_color: 0xF59E0B
+
+        # Power Button (tap triggers Power Modal)
+        - button:
+            id: btn_header_power
+            x: 418
+            y: 8
+            width: 46
+            height: 44
+            radius: 22
+            bg_opa: TRANSP
+            border_width: 0
+            widgets:
+              - label:
+                  id: lbl_header_power_icon
+                  align: CENTER
+                  text: "\uF011"
+                  text_font: montserrat_20
+                  text_color: 0x10B981
+            on_click:
+              then:
+                - lambda: |-
+                    bool on = (id(mcz_stove)->link_mode() == 1)
+                        ? id(mcz_stove)->get_power()
+                        : id(ha_stove_power).state;
+                    if (on) {
+                      lv_label_set_text(id(lbl_modal_pwr_title), "Ofen ausschalten?");
+                      lv_label_set_text(id(lbl_modal_pwr_text), "Der Ofen beginnt den Ausbrand- und Kühlzyklus. Das Rauchgasgebläse läuft nach.");
+                      lv_label_set_text(id(lbl_modal_pwr_btn), "Ausschalten");
+                      lv_obj_set_style_bg_color(id(btn_modal_pwr_confirm), lv_color_hex(0xEF4444), 0);
+                    } else {
+                      lv_label_set_text(id(lbl_modal_pwr_title), "Ofen einschalten?");
+                      lv_label_set_text(id(lbl_modal_pwr_text), "Der Ofen startet den automatischen Zündzyklus.");
+                      lv_label_set_text(id(lbl_modal_pwr_btn), "Einschalten");
+                      lv_obj_set_style_bg_color(id(btn_modal_pwr_confirm), lv_color_hex(0x10B981), 0);
+                    }
+                    lv_obj_set_hidden(id(modal_power), false);
+
+        # ======================================================================
+        # LAYER 4: Tab labels + invisible tab hit-areas
+        # (tab bar artwork lives in the SVGs; label colors are updated on switch)
+        # ======================================================================
+        - obj:
+            x: 0
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_tab_fix
+                  align: CENTER
+                  text: "Fix"
+                  text_font: font_medium
+                  text_color: 0xF59E0B
+
+        - obj:
+            x: 160
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_tab_thermo
+                  align: CENTER
+                  text: "Thermostat"
+                  text_font: font_medium
+                  text_color: 0x9AA0A6
+
+        - obj:
+            x: 320
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_tab_diag
+                  align: CENTER
+                  text: "Diagnose"
+                  text_font: font_medium
+                  text_color: 0x9AA0A6
+
+        - button:
+            id: tab_btn_fix
+            x: 0
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            on_click:
+              then:
+                - lvgl.widget.hide: w_bg_thermo
+                - lvgl.widget.hide: w_bg_diag
+                - lvgl.widget.hide: grp_thermo
+                - lvgl.widget.hide: grp_diag
+                - lvgl.widget.show: w_bg_fix
+                - lvgl.widget.show: grp_fix
+                - lambda: |-
+                    lv_obj_set_style_text_color(id(lbl_tab_fix), lv_color_hex(0xF59E0B), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_thermo), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_diag), lv_color_hex(0x9AA0A6), 0);
+
+        - button:
+            id: tab_btn_thermo
+            x: 160
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            on_click:
+              then:
+                - lvgl.widget.hide: w_bg_fix
+                - lvgl.widget.hide: w_bg_diag
+                - lvgl.widget.hide: grp_fix
+                - lvgl.widget.hide: grp_diag
+                - lvgl.widget.show: w_bg_thermo
+                - lvgl.widget.show: grp_thermo
+                - lambda: |-
+                    lv_obj_set_style_text_color(id(lbl_tab_fix), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_thermo), lv_color_hex(0xF59E0B), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_diag), lv_color_hex(0x9AA0A6), 0);
+
+        - button:
+            id: tab_btn_diag
+            x: 320
+            y: 60
+            width: 160
+            height: 44
+            bg_opa: TRANSP
+            border_width: 0
+            on_click:
+              then:
+                - lvgl.widget.hide: w_bg_fix
+                - lvgl.widget.hide: w_bg_thermo
+                - lvgl.widget.hide: grp_fix
+                - lvgl.widget.hide: grp_thermo
+                - lvgl.widget.show: w_bg_diag
+                - lvgl.widget.show: grp_diag
+                - lambda: |-
+                    lv_obj_set_style_text_color(id(lbl_tab_fix), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_thermo), lv_color_hex(0x9AA0A6), 0);
+                    lv_obj_set_style_text_color(id(lbl_tab_diag), lv_color_hex(0xF59E0B), 0);
+
+        # ======================================================================
+        # LAYER 5: Modal dialogs (SVG card + dynamic labels/buttons)
+        # ======================================================================
+        # 1. Refill Pellets Confirmation Modal
+        - obj:
+            id: modal_refill
+            x: 40
+            y: 90
+            width: 400
+            height: 280
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            hidden: true
+            widgets:
+              - image:
+                  src: img_modal_card
+                  x: 0
+                  y: 0
+                  width: 400
+                  height: 280
+
+              - label:
+                  x: 24
+                  y: 20
+                  text: "Pellets nachfüllen?"
+                  styles: style_text_large
+
+              - label:
+                  x: 24
+                  y: 75
+                  width: 350
+                  text: "Pelletvorrat auffüllen?\nDer Füllstand wird um die eingestellte Menge erhöht."
+                  styles: style_text_medium
+
+              - button:
+                  x: 24
+                  y: 190
+                  width: 160
+                  height: 54
+                  radius: 12
+                  bg_color: 0x374151
+                  widgets:
+                    - label: { align: CENTER, text: "Abbrechen", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - lvgl.widget.hide: modal_refill
+
+              - button:
+                  x: 216
+                  y: 190
+                  width: 160
+                  height: 54
+                  radius: 12
+                  bg_color: 0x10B981
+                  widgets:
+                    - label: { align: CENTER, text: "Bestätigen", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - homeassistant.action:
+                          action: button.press
+                          data:
+                            entity_id: button.eg_mcz_pellet_stove_refill_pellets
+                      - lvgl.widget.hide: modal_refill
+
+        # 2. Power On/Off Confirmation Modal
+        - obj:
+            id: modal_power
+            x: 40
+            y: 90
+            width: 400
+            height: 280
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            hidden: true
+            widgets:
+              - image:
+                  src: img_modal_card
+                  x: 0
+                  y: 0
+                  width: 400
+                  height: 280
+
+              - label:
+                  id: lbl_modal_pwr_title
+                  x: 24
+                  y: 20
+                  text: "Ofen ausschalten?"
+                  styles: style_text_large
+
+              - label:
+                  id: lbl_modal_pwr_text
+                  x: 24
+                  y: 75
+                  width: 350
+                  text: "Der Ofen beginnt den Ausbrand- und Kühlzyklus. Das Rauchgasgebläse läuft nach."
+                  styles: style_text_small
+
+              - button:
+                  x: 24
+                  y: 190
+                  width: 160
+                  height: 54
+                  radius: 12
+                  bg_color: 0x374151
+                  widgets:
+                    - label: { align: CENTER, text: "Abbrechen", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - lvgl.widget.hide: modal_power
+
+              - button:
+                  id: btn_modal_pwr_confirm
+                  x: 216
+                  y: 190
+                  width: 160
+                  height: 54
+                  radius: 12
+                  bg_color: 0xEF4444
+                  widgets:
+                    - label:
+                        id: lbl_modal_pwr_btn
+                        align: CENTER
+                        text: "Ausschalten"
+                        styles: style_text_medium
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: 'id(mcz_stove)->set_power(!id(mcz_stove)->get_power());'
+                          else:
+                            - homeassistant.action:
+                                action: switch.toggle
+                                data:
+                                  entity_id: switch.eg_mcz_pellet_stove_power
+                      - lvgl.widget.hide: modal_power
+
+        # 3. Control Mode Switch Modal
+        - obj:
+            id: modal_mode
+            x: 40
+            y: 90
+            width: 400
+            height: 280
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            hidden: true
+            widgets:
+              - image:
+                  src: img_modal_card
+                  x: 0
+                  y: 0
+                  width: 400
+                  height: 280
+
+              - label:
+                  id: lbl_modal_mode_title
+                  x: 24
+                  y: 20
+                  text: "Modus wechseln?"
+                  styles: style_text_large
+
+              - label:
+                  id: lbl_modal_mode_text
+                  x: 24
+                  y: 75
+                  width: 350
+                  text: "Zwischen Festleistung (Fix) und Raumthermostat umschalten?"
+                  styles: style_text_medium
+
+              - button:
+                  x: 24
+                  y: 190
+                  width: 160
+                  height: 54
+                  radius: 12
+                  bg_color: 0x374151
+                  widgets:
+                    - label: { align: CENTER, text: "Abbrechen", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - lvgl.widget.hide: modal_mode
+
+              - button:
+                  x: 216
+                  y: 190
+                  width: 160
+                  height: 54
+                  radius: 12
+                  bg_color: 0xF59E0B
+                  widgets:
+                    - label: { align: CENTER, text: "Aktivieren", styles: style_text_medium }
+                  on_click:
+                    then:
+                      - if:
+                          condition:
+                            lambda: 'return id(mcz_stove)->link_mode() == 1;'
+                          then:
+                            - lambda: |-
+                                id(mcz_stove)->set_control_mode(id(target_control_mode) == "Automatic" ? 1 : 0);
+                          else:
+                            - homeassistant.action:
+                                action: select.select_option
+                                data:
+                                  entity_id: select.eg_mcz_pellet_stove_control_mode
+                                  option: !lambda 'return id(target_control_mode);'
+                      - lvgl.widget.hide: modal_mode

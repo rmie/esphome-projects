@@ -1,0 +1,30 @@
+refill_pellets:
+  name: Refill pellets
+  description: >-
+    Record that pellets were added to the hopper. Adds the given amount (kg)
+    to the tracked hopper fill level. If the hopper was flagged empty, this
+    also completes a clean fill cycle used to calibrate consumption.
+  fields:
+    kg:
+      name: Kilograms
+      description: Amount of pellets added, in kg.
+      required: false
+      selector:
+        number:
+          min: 0.5
+          max: 30
+          step: 0.5
+          unit_of_measurement: kg
+
+release_stove:
+  name: Release stove
+  description: >-
+    Disconnect Home Assistant from the stove WebSocket so an external
+    controller (e.g. the ESPHome wall display in direct mode) can take
+    over control. The released state is persisted across HA restarts.
+
+resume_stove:
+  name: Resume stove
+  description: >-
+    Reconnect Home Assistant to the stove WebSocket and resume normal
+    integration control after a release.

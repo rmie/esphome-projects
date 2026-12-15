@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">
+  <!-- Background (mockup slate palette) -->
+  <rect width="480" height="480" fill="#1F2430"/>
+
+  <!-- Header bar -->
+  <rect x="0" y="0" width="480" height="60" fill="#171C26"/>
+  <rect x="0" y="59" width="480" height="1" fill="#000000" opacity="0.45"/>
+  <rect x="16" y="8" width="130" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
+  <rect x="418" y="8" width="46" height="44" rx="22" fill="#282F3D" stroke="#475060" stroke-width="1"/>
+
+  <!-- Tab band (darker parent container; inactive tabs are bare LVGL labels) -->
+  <rect x="0" y="60" width="480" height="40" fill="#1B212C"/>
+
+  <!-- Content panel merged with active folder tab — one stroked shape.
+       Tab labels are LVGL widgets (resvg on the build host has no fonts) -->
+  <path d="M 8,460 L 8,100 L 328,100 L 328,74 Q 328,64 338,64 L 462,64 Q 472,64 472,74 L 472,460 Q 472,472 460,472 L 20,472 Q 8,472 8,460 Z" fill="#242B36" stroke="#3E4757" stroke-width="1"/>
+
+  <!-- Diagnostic cards: two-layer drop shadows, then elevated card faces
+       (titles & values are LVGL widgets) -->
+  <rect x="16"  y="120" width="216" height="120" rx="12" fill="#000000" opacity="0.30"/>
+  <rect x="248" y="120" width="216" height="120" rx="12" fill="#000000" opacity="0.30"/>
+  <rect x="16"  y="123" width="216" height="120" rx="12" fill="#000000" opacity="0.15"/>
+  <rect x="248" y="123" width="216" height="120" rx="12" fill="#000000" opacity="0.15"/>
+  <rect x="16"  y="116" width="216" height="120" rx="12" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
+  <rect x="248" y="116" width="216" height="120" rx="12" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
+
+  <rect x="16"  y="252" width="216" height="120" rx="12" fill="#000000" opacity="0.30"/>
+  <rect x="248" y="252" width="216" height="120" rx="12" fill="#000000" opacity="0.30"/>
+  <rect x="16"  y="255" width="216" height="120" rx="12" fill="#000000" opacity="0.15"/>
+  <rect x="248" y="255" width="216" height="120" rx="12" fill="#000000" opacity="0.15"/>
+  <rect x="16"  y="248" width="216" height="120" rx="12" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
+  <rect x="248" y="248" width="216" height="120" rx="12" fill="#2C333F" stroke="#414B5E" stroke-width="1"/>
+
+  <!-- WLAN status pill (label is dynamic LVGL) -->
+  <rect x="80" y="384" width="320" height="38" rx="19" fill="#232A36" stroke="#414B5E" stroke-width="1"/>
+</svg>
