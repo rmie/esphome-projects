@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "esphome/core/component.h"
+#include "esphome/components/network/ip_address.h"
 #include "esphome/components/wifi/wifi_component.h"
 
 #include <esp_websocket_client.h>
@@ -197,7 +198,8 @@ bool MaestroComponent::on_stove_net() {
   for (const auto &ip : ips) {
     if (!ip.is_set() || !ip.is_ip4())
       continue;
-    cached = ip.str().rfind("192.168.120.", 0) == 0;
+    char buf[network::IP_ADDRESS_BUFFER_SIZE];
+    cached = strncmp(ip.str_to(buf), "192.168.120.", 12) == 0;
     return cached;
   }
   return false;
