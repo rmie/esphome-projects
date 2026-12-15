@@ -48,11 +48,15 @@ MIN_CLEAN_CYCLE_ROTATIONS = 1000.0
 # Fume-temperature starvation detector. Per-feed-rate (RPM band) EMA baseline
 # of fume temperature; starvation = sustained deficit below baseline while
 # feed RPM stays constant.
-FUME_BASELINE_ALPHA = 0.03          # EMA weight per sample (~15s poll)
-FUME_BASELINE_DOWN_BAND_C = 8.0     # downward baseline updates blocked beyond this
-FUME_MIN_BURN_TEMP_C = 60.0         # don't seed a baseline below this
-STARVATION_DEFICIT_C = 10.0         # fume must be this far below baseline
-STARVATION_CONFIRM_S = 600.0        # deficit must persist this long
+FUME_BASELINE_ALPHA_UP = 0.05      # upward EMA — learn healthy fume quickly
+FUME_BASELINE_ALPHA_DOWN = 0.0005  # downward leak — ~frozen so starvation
+                                   # cannot drag the baseline down with it
+FUME_BASELINE_DOWN_BAND_C = 8.0    # downward baseline updates blocked beyond this
+FUME_MIN_BURN_TEMP_C = 60.0        # don't seed a baseline below this
+STARVATION_DEFICIT_C = 10.0        # fume must be this far below baseline
+STARVATION_CONFIRM_S = 600.0       # deficit must persist this long
+STARVATION_DROP_C = 12.0           # fume must be this far below ~30 min ago
+STARVATION_DROP_WINDOW_S = 1800.0
 MIN_FEED_RPM = 50.0
 RPM_BAND_WIDTH = 25.0               # worm-wheel RPM band per fume baseline
 RPM_EMA_ALPHA = 0.15                # spike-rejection filter on feed RPM
@@ -126,6 +130,7 @@ class MaestroCoordinator(DataUpdateCoordinator):
         self._fume_baselines: dict[int, float] = {}
         self._rpm_ema: float | None = None
         self._rpm_samples: deque[tuple[float, float]] = deque()
+        self._fume_history: deque[tuple[float, float]] = deque()
         self._last_clean_refill: dict[str, float] | None = None
 
         self.last_refill: str | None = None
@@ -612,6 +617,11 @@ class MaestroCoordinator(DataUpdateCoordinator):
         while self._rpm_samples and self._rpm_samples[0][0] < cutoff:
             self._rpm_samples.popleft()
 
+        self._fume_history.append((now, float(fume)))
+        fume_cutoff = now - 3600.0
+        while self._fume_history and self._fume_history[0][0] < fume_cutoff:
+            self._fume_history.popleft()
+
         # No reset on band change: adjacent bands learn similar baselines, so
         # the deficit stays continuous while RPM jitters across a boundary.
         band = int(self._rpm_ema // RPM_BAND_WIDTH)
@@ -623,13 +633,35 @@ class MaestroCoordinator(DataUpdateCoordinator):
                 baseline = float(fume)
             else:
                 return
-        elif fume >= baseline - FUME_BASELINE_DOWN_BAND_C:
-            # Asymmetric EMA: upward updates always allowed (ramp-up), downward
-            # updates blocked beyond a band so starvation can't poison baseline
-            self._fume_baselines[band] = baseline + FUME_BASELINE_ALPHA * (fume - baseline)
+        else:
+            # Asymmetric EMA: upward updates learn the healthy level quickly;
+            # downward updates leak extremely slowly and are blocked beyond a
+            # band, so a starving fire cannot drag the baseline down with it.
+            diff = fume - baseline
+            if diff >= 0:
+                self._fume_baselines[band] = baseline + FUME_BASELINE_ALPHA_UP * diff
+            elif diff >= -FUME_BASELINE_DOWN_BAND_C:
+                self._fume_baselines[band] = (
+                    baseline + FUME_BASELINE_ALPHA_DOWN * diff
+                )
             baseline = self._fume_baselines[band]
 
         if baseline - fume < STARVATION_DEFICIT_C:
+            self._starvation_since = None
+            return
+
+        # Recent-drop proof: fume must be well below its peak over the last
+        # ~30 min. A chronically lower but stable operating point (draft,
+        # pellet batch, seasonal drift) cannot produce this drop rate, while
+        # starvation falls ~1 °C/min.
+        drop_start = now - STARVATION_DROP_WINDOW_S
+        recent_peak = fume
+        for t, fv in reversed(self._fume_history):
+            if t < drop_start:
+                break
+            if fv > recent_peak:
+                recent_peak = fv
+        if recent_peak - fume < STARVATION_DROP_C:
             self._starvation_since = None
             return
 
