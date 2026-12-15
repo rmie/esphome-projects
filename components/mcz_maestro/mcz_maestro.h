@@ -197,8 +197,7 @@ bool MaestroComponent::on_stove_net() {
   for (const auto &ip : ips) {
     if (!ip.is_set() || !ip.is_ip4())
       continue;
-    char buf[16];
-    cached = strncmp(ip.str_to(buf), "192.168.120.", 12) == 0;
+    cached = ip.str().rfind("192.168.120.", 0) == 0;
     return cached;
   }
   return false;
