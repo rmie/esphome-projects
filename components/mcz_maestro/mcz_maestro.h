@@ -7,10 +7,8 @@
 #include <vector>
 
 #include "esphome/core/component.h"
-#include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/wifi/wifi_component.h"
 
-#include <esp_http_client.h>
 #include <esp_websocket_client.h>
 
 namespace esphome {
@@ -50,27 +48,11 @@ class MaestroComponent : public Component {
   void set_host(const std::string &host) { this->host_ = host; }
   void set_port(uint16_t port) { this->port_ = port; }
   void set_update_interval(uint32_t interval_ms) { this->update_interval_ms_ = interval_ms; }
-  void set_ha_api(const std::string &host, uint16_t port, const std::string &token) {
-    this->ha_api_host_ = host;
-    this->ha_api_port_ = port;
-    this->ha_token_ = token;
-  }
-  void set_ha_poll_interval(uint32_t interval_ms) { this->ha_poll_interval_ms_ = interval_ms; }
-  void set_ha_entities(const std::string &connected, const std::string &released) {
-    this->ha_connected_entity_ = connected;
-    this->ha_released_entity_ = released;
-  }
-  void set_ha_connected_binary_sensor(binary_sensor::BinarySensor *sensor) { this->ha_connected_ = sensor; }
-  void set_auto_takeover(bool enabled) { this->auto_takeover_ = enabled; }
-
   void set_link_mode(uint8_t mode) { this->link_mode_ = static_cast<LinkMode>(mode); }
 
   uint8_t link_mode() const { return static_cast<uint8_t>(this->link_mode_); }
   const char *link_mode_text() const { return link_mode_text_for_mode(this->link_mode_); }
   bool ws_connected() const { return this->ws_connected_; }
-  bool ha_api_reachable() const { return this->ha_api_reachable_; }
-  bool ha_stove_connected() const { return this->ha_stove_connected_; }
-  bool ha_stove_released() const { return this->ha_stove_released_; }
   bool has_state() const { return this->state_.valid; }
 
   const MaestroState &state() const { return this->state_; }
@@ -118,34 +100,9 @@ class MaestroComponent : public Component {
   void send_get_info();
   void write_param(const char *name, int value);
 
-  void update_ha_api();
-  bool ha_api_enabled() const { return !this->ha_api_host_.empty() && !this->ha_token_.empty(); }
-  bool ha_api_request(const char *method, const char *path, const char *body, std::string *response);
-  bool ha_api_get_state(const char *entity_id, bool *on);
-  bool ha_api_call_service(const char *domain, const char *service);
-
   std::string host_;
   uint16_t port_ = 81;
   uint32_t update_interval_ms_ = 15000;
-
-  std::string ha_api_host_;
-  uint16_t ha_api_port_ = 8123;
-  std::string ha_token_;
-  uint32_t ha_poll_interval_ms_ = 5000;
-  bool ha_api_reachable_ = false;
-  bool ha_stove_connected_ = false;
-  bool ha_stove_released_ = false;
-  uint32_t last_ha_poll_ms_ = 0;
-  std::string ha_connected_entity_ = "binary_sensor.mcz_stove_connected";
-  std::string ha_released_entity_ = "binary_sensor.mcz_stove_released";
-  binary_sensor::BinarySensor *ha_connected_ = nullptr;
-  bool auto_takeover_ = false;
-  uint32_t takeover_since_ms_ = 0;
-  bool release_pending_ = false;
-  uint32_t release_pending_since_ms_ = 0;
-  bool resume_requested_ = false;
-  uint32_t ha_down_since_ms_ = 0;
-  uint32_t ha_up_since_ms_ = 0;
 
   LinkMode link_mode_ = LINK_HA;
   LinkMode offline_restore_mode_ = LINK_HA;
@@ -212,14 +169,12 @@ void MaestroComponent::setup() {
 void MaestroComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "MCZ Maestro host=%s:%u update=%lums", this->host_.c_str(),
                 static_cast<unsigned int>(this->port_), static_cast<unsigned long>(this->update_interval_ms_));
-  ESP_LOGCONFIG(TAG, "  HA API configured: %s", this->ha_api_host_.empty() ? "no" : "yes");
 }
 
 void MaestroComponent::loop() {
   this->update_link();
   this->update_ws_client();
   this->drain_commands();
-  this->update_ha_api();
 }
 
 bool MaestroComponent::on_wifi() {
@@ -237,9 +192,16 @@ bool MaestroComponent::on_stove_net() {
   auto *wifi = wifi::global_wifi_component;
   if (wifi == nullptr || !wifi->is_connected())
     return false;
-  // The stove AP always uses an "MCZ-" SSID prefix; home networks don't.
-  cached = strncmp(wifi->ap_info.ssid, "MCZ-", 4) == 0;
-  return cached;
+  // The stove subnet is always 192.168.120.0/24.
+  auto ips = wifi->get_ip_addresses();
+  for (const auto &ip : ips) {
+    if (!ip.is_set() || !ip.is_ip4())
+      continue;
+    char buf[16];
+    cached = strncmp(ip.str_to(buf), "192.168.120.", 12) == 0;
+    return cached;
+  }
+  return false;
 }
 
 void MaestroComponent::update_link() {
@@ -268,83 +230,10 @@ void MaestroComponent::update_link() {
   if (this->link_mode_ == LINK_OFFLINE) {
     this->link_mode_ = this->offline_restore_mode_;
   }
-
-  if (this->link_mode_ == LINK_DIRECT && this->ha_api_enabled()) {
-    if (!this->ha_stove_released_) {
-      if (!this->release_pending_) {
-        this->release_pending_ = true;
-        this->release_pending_since_ms_ = millis();
-        ESP_LOGW(TAG, "Requesting stove release from HA");
-        this->ha_api_call_service("mcz_maestro", "release_stove");
-      } else if (millis() - this->release_pending_since_ms_ > 15000) {
-        ESP_LOGW(TAG, "HA release timed out, taking over anyway");
-        this->release_pending_ = false;
-        this->ha_stove_released_ = true;
-      }
-    } else {
-      this->release_pending_ = false;
-    }
-  } else {
-    this->release_pending_ = false;
-  }
-
-  if (this->link_mode_ == LINK_HA && this->ha_api_enabled() && this->ha_stove_released_ &&
-      !this->resume_requested_) {
-    this->resume_requested_ = true;
-    ESP_LOGW(TAG, "Requesting stove resume from HA");
-    this->ha_api_call_service("mcz_maestro", "resume_stove");
-  } else if (this->link_mode_ != LINK_HA) {
-    this->resume_requested_ = false;
-  }
-
-  // HA-priority arbitration: HA keeps the stove socket whenever it is
-  // reachable. DIRECT is only a fallback for HA outages.
-  if (this->ha_api_enabled()) {
-    if (this->link_mode_ == LINK_HA && !this->ha_api_reachable_) {
-      if (this->ha_down_since_ms_ == 0) {
-        this->ha_down_since_ms_ = millis();
-      } else if (millis() - this->ha_down_since_ms_ > 60000) {
-        ESP_LOGW(TAG, "HA API unreachable for 60s, taking over");
-        this->ha_down_since_ms_ = 0;
-        this->link_mode_ = LINK_DIRECT;
-      }
-    } else {
-      this->ha_down_since_ms_ = 0;
-    }
-
-    if (this->link_mode_ == LINK_DIRECT && this->ha_api_reachable_) {
-      if (this->ha_up_since_ms_ == 0) {
-        this->ha_up_since_ms_ = millis();
-      } else if (millis() - this->ha_up_since_ms_ > 30000) {
-        ESP_LOGW(TAG, "HA API reachable again, yielding to HA");
-        this->ha_up_since_ms_ = 0;
-        this->link_mode_ = LINK_HA;
-      }
-    } else {
-      this->ha_up_since_ms_ = 0;
-    }
-  }
-
-  if (this->link_mode_ == LINK_HA && this->auto_takeover_ && this->ha_connected_ != nullptr) {
-    if (!this->ha_connected_->state) {
-      if (this->takeover_since_ms_ == 0)
-        this->takeover_since_ms_ = millis();
-      if (millis() - this->takeover_since_ms_ > 30000) {
-        ESP_LOGW(TAG, "HA stove link down, taking over");
-        this->takeover_since_ms_ = 0;
-        this->link_mode_ = LINK_DIRECT;
-      }
-    } else {
-      this->takeover_since_ms_ = 0;
-    }
-  } else if (this->link_mode_ == LINK_DIRECT && this->ha_api_reachable_ && this->ha_stove_connected_) {
-    ESP_LOGW(TAG, "HA reports stove connected, returning to HA mode");
-    this->link_mode_ = LINK_HA;
-  }
 }
 
 void MaestroComponent::update_ws_client() {
-  bool should_run = this->link_mode_ == LINK_DIRECT && this->on_stove_net() && !this->release_pending_;
+  bool should_run = this->link_mode_ == LINK_DIRECT && this->on_stove_net();
   if (should_run && this->ws_client_ == nullptr) {
     this->start_ws_client();
   } else if (!should_run && this->ws_client_ != nullptr) {
@@ -542,80 +431,6 @@ void MaestroComponent::set_temperature_setpoint(float celsius) { this->write_par
 void MaestroComponent::set_control_mode(uint8_t mode) { this->write_param("Control_Mode", mode); }
 void MaestroComponent::set_fan_mode(uint8_t mode) { this->write_param("Fan_State", mode); }
 void MaestroComponent::set_eco_mode(bool on) { this->write_param("Eco_Mode", on ? 1 : 0); }
-
-void MaestroComponent::update_ha_api() {
-  if (this->ha_api_host_.empty() || this->ha_token_.empty())
-    return;
-  // The HA API address is only routable from the stove subnet.
-  if (!this->on_stove_net()) {
-    this->ha_api_reachable_ = false;
-    return;
-  }
-  if (millis() - this->last_ha_poll_ms_ < this->ha_poll_interval_ms_)
-    return;
-  this->last_ha_poll_ms_ = millis();
-  bool connected = false;
-  bool released = false;
-  if (this->ha_api_get_state(this->ha_connected_entity_.c_str(), &connected))
-    this->ha_stove_connected_ = connected;
-  if (this->ha_api_get_state(this->ha_released_entity_.c_str(), &released))
-    this->ha_stove_released_ = released;
-}
-
-bool MaestroComponent::ha_api_request(const char *method, const char *path, const char *body, std::string *response) {
-  char url[160];
-  snprintf(url, sizeof(url), "http://%s:%u%s", this->ha_api_host_.c_str(), this->ha_api_port_, path);
-  esp_http_client_config_t config = {};
-  config.url = url;
-  config.timeout_ms = 2000;
-  config.method = strcmp(method, "POST") == 0 ? HTTP_METHOD_POST : HTTP_METHOD_GET;
-  esp_http_client_handle_t client = esp_http_client_init(&config);
-  if (client == nullptr)
-    return false;
-  std::string auth = "Bearer " + this->ha_token_;
-  esp_http_client_set_header(client, "Authorization", auth.c_str());
-  if (body != nullptr) {
-    esp_http_client_set_header(client, "Content-Type", "application/json");
-    esp_http_client_set_post_field(client, body, strlen(body));
-  }
-  esp_err_t err = esp_http_client_perform(client);
-  bool ok = err == ESP_OK && esp_http_client_get_status_code(client) >= 200 && esp_http_client_get_status_code(client) < 300;
-  if (ok && response != nullptr) {
-    char buffer[1024];
-    int len = esp_http_client_read(client, buffer, sizeof(buffer) - 1);
-    if (len > 0) {
-      buffer[len] = '\0';
-      *response = buffer;
-    }
-  }
-  esp_http_client_cleanup(client);
-  return ok;
-}
-
-bool MaestroComponent::ha_api_get_state(const char *entity_id, bool *on) {
-  char path[128];
-  snprintf(path, sizeof(path), "/api/states/%s", entity_id);
-  std::string response;
-  bool ok = this->ha_api_request("GET", path, nullptr, &response);
-  this->ha_api_reachable_ = ok;
-  if (!ok || on == nullptr)
-    return false;
-  if (response.find("\"state\":\"on\"") != std::string::npos) {
-    *on = true;
-    return true;
-  }
-  if (response.find("\"state\":\"off\"") != std::string::npos) {
-    *on = false;
-    return true;
-  }
-  return false;
-}
-
-bool MaestroComponent::ha_api_call_service(const char *domain, const char *service) {
-  char path[128];
-  snprintf(path, sizeof(path), "/api/services/%s/%s", domain, service);
-  return this->ha_api_request("POST", path, "{}", nullptr);
-}
 
 }  // namespace mcz_maestro
 }  // namespace esphome

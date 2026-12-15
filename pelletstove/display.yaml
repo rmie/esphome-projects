@@ -184,6 +184,10 @@ globals:
 # ------------------------------------------------------------------------------
 # MCZ Maestro — direct stove control (fallback when HA is unreachable)
 # Link modes: 0=HA (normal), 1=DIRECT (display owns stove WS), 2=OFFLINE
+#
+# NOTE: the stove hotspot Wi-Fi entry (MCZ-*, priority above home Wi-Fi) is
+# provisioned in the *device* yaml (e.g. devicebuilder display-livingroom.yaml),
+# not in this package — without it the display can never reach 192.168.120.1.
 # HA-side automation pelletstove/mcz_link_handoff.yaml calls
 # mcz_maestro.release_stove/resume_stove when this device's link mode changes.
 # ------------------------------------------------------------------------------

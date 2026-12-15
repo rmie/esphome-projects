@@ -86,7 +86,6 @@ binary_sensor:
 
 mcz_maestro:
   id: mcz_stove
-  auto_takeover: false
 
 text_sensor:
   - platform: template
