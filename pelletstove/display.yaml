@@ -18,6 +18,11 @@ esphome:
       then:
         - light.turn_off: display_backlight
 
+# The display must keep running (in DIRECT mode) while HA is unreachable;
+# the default 15min no-API-client reboot would interrupt local stove control.
+api:
+  reboot_timeout: 0s
+
 psram:
   mode: octal
   speed: 80MHz
